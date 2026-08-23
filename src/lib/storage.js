@@ -2308,6 +2308,33 @@ export async function saveBookContent(book, chapters, epubBytes) {
   if (book.coverDataUrl) await writeSharedCover(book.id, book.coverDataUrl)
 }
 
+// Overwrite a PDF's flat source file with edited bytes (PdfView's "Save" —
+// page reorder/delete/rotate + annotations baked in by pdfEdit.js). First
+// call for a book copies the untouched original to `<name>.bak.pdf` beside
+// it, once, as an undo safety net — edits after that don't re-backup.
+export async function savePdfEdits(book, bytes) {
+  if (!book || book.format !== 'pdf') throw new Error('savePdfEdits: not a pdf book')
+  const dir = await getBookBaseDir(book)
+  const flatPath = await join(dir, _bookFlatName(book, 'pdf'))
+  const bakPath  = await join(dir, _bookFlatName(book, 'bak.pdf'))
+  try {
+    if ((await exists(flatPath)) && !(await exists(bakPath))) {
+      const original = await readFile(flatPath)
+      await writeFile(bakPath, original)
+    }
+  } catch { /* non-fatal — proceed without a backup rather than block the save */ }
+  await writeFile(flatPath, bytes)
+}
+
+// Raw bytes of a pdf book's flat source file — used by PdfView to feed the
+// pdf-lib export pipeline (pdfUrl is an asset:// URL pdf-lib can't fetch
+// from directly).
+export async function loadPdfSourceBytes(book) {
+  const dir = await getBookBaseDir(book)
+  const flatPath = await join(dir, _bookFlatName(book, 'pdf'))
+  return await readFile(flatPath)
+}
+
 const CHUNK_SIZE = 20
 const MAX_SINGLE_CHARS = 900_000
 

@@ -12,7 +12,7 @@ import { AddPopup } from '@/components/AddPopup'
 import { buildAddToCollectionSubmenu } from '@/lib/collectionSubmenu'
 import { CollectionFace } from '@/lib/collectionIcons'
 import { COLLECTION_ICONS } from '@/lib/collectionIconData'
-import { Archive, ArrowRight, Book, Check, ChevronLeft, ChevronRight, Download, Ellipsis, Folder, House, Layers, Library, Link, NotebookText, PanelLeft, PanelLeftClose, Plus, RefreshCw, Search, Settings, SquarePen, StickyNote, Upload, Volume2, X } from 'lucide-react'
+import { ArrowRight, Book, Check, ChevronLeft, ChevronRight, Download, Ellipsis, Folder, House, ImagePlus, Layers, Library, Link, NotebookText, PanelLeft, PanelLeftClose, Palette, Plus, RefreshCw, Search, Settings, SquarePen, StickyNote, Type, Upload, User, Volume2, X } from 'lucide-react'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Icons
@@ -135,7 +135,6 @@ function MiniCover({ item }) {
         // but purple in the grid.)
         ? (item.coverColor || (item._isDeck ? '#7a3b8f' : item._isSketchbook ? '#0d5eaf' : '#2d1b69'))
         : `linear-gradient(135deg,${c1},${c2})`,
-      boxShadow: '0 1px 5px rgba(0,0,0,0.4)',
     }}>
       {item.coverDataUrl
         ? <img src={item.coverDataUrl} alt="" draggable="false" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -346,11 +345,16 @@ function NavDropdown({ items, onOpen, onMenu, onReorder, activeId, revealSignal 
 // ─────────────────────────────────────────────────────────────────────────────
 function CollectionSwitcher({ collections, activeCollectionId, onSwitch }) {
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [rowMenu, setRowMenu] = useState(null) // { x, y, col }
+  const [editColModal, setEditColModal] = useState(null) // { id, name, color, emoji, icon }
   const pickerRef = useRef()
+  const toggleRef = useRef()
 
   useEffect(() => {
     if (!pickerOpen) return
-    function onDown(e) { if (pickerRef.current && !pickerRef.current.contains(e.target)) setPickerOpen(false) }
+    function onDown(e) {
+      if (pickerRef.current && !pickerRef.current.contains(e.target) && !toggleRef.current?.contains(e.target)) setPickerOpen(false)
+    }
     setTimeout(() => document.addEventListener('mousedown', onDown), 0)
     return () => document.removeEventListener('mousedown', onDown)
   }, [pickerOpen])
@@ -376,35 +380,56 @@ function CollectionSwitcher({ collections, activeCollectionId, onSwitch }) {
       {pickerOpen && (
         <div ref={pickerRef} style={{
           position: 'absolute', bottom: '100%', left: 8, right: 8, marginBottom: 4,
-          background: 'var(--surface)', border: '1px solid var(--border)',
+          background: 'var(--surfaceAlt)',
+          border: '1px solid var(--border)',
+          boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
           borderRadius: 8, padding: '6px 0', zIndex: 50,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.35)',
         }}>
-          <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--textDim)', padding: '4px 12px 6px', opacity: 0.6 }}>Collections</div>
           {workspaces.map(ws => {
             const active = ws.id === activeCollectionId || (!ws.id && !activeCollectionId)
             return (
-              <button key={ws.id ?? '__home__'} onClick={() => { onSwitch(ws.id); setPickerOpen(false) }} style={{
-                display: 'flex', alignItems: 'center', gap: 8, width: '100%',
-                // Was the invalid CSS string 'var(--accent)14' (a typo'd attempt
-                // at a translucent accent tint) — silently produced no
-                // background at all, so the active row never actually
-                // highlighted.
-                padding: '6px 12px', background: active ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : 'none',
-                border: 'none', cursor: 'pointer', color: active ? 'var(--accent)' : 'var(--text)',
-                fontSize: 12, fontWeight: active ? 700 : 500, fontFamily: 'inherit', textAlign: 'left',
-                transition: 'background 0.1s',
-              }}
+              <div key={ws.id ?? '__home__'}
+                className="cs-picker-row"
+                // Card highlight instead of a full-bleed bar: inset margin +
+                // its own radius, so the active/hover state reads as a
+                // contained chip rather than a stripe running edge-to-edge.
+                style={{ position: 'relative', display: 'flex', alignItems: 'center', margin: '0 6px', borderRadius: 7,
+                  background: active ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : 'none' }}
+                onContextMenu={e => {
+                  if (!ws.id) return // "Home" isn't a real collection — nothing to edit
+                  e.preventDefault(); e.stopPropagation()
+                  setRowMenu({ x: e.clientX, y: e.clientY, col: ws })
+                }}
                 onMouseEnter={e => { if (!active) e.currentTarget.style.background = 'var(--hover)' }}
                 onMouseLeave={e => { if (!active) e.currentTarget.style.background = 'none' }}
               >
-                {ws.id === null
-                  ? <House size={10} strokeWidth={1.4} style={{ flexShrink: 0 }} />
-                  : <CollectionFace col={ws} size={13} />
-                }
-                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ws.name}</span>
-                {active && <Check size={10} strokeWidth={1.5} style={{ flexShrink: 0 }} />}
-              </button>
+                <button onClick={() => { onSwitch(ws.id); setPickerOpen(false) }} style={{
+                  display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0,
+                  padding: '6px 6px 6px 10px', background: 'none',
+                  border: 'none', cursor: 'pointer', color: active ? 'var(--accent)' : 'var(--text)',
+                  fontSize: 12, fontWeight: active ? 700 : 500, fontFamily: 'inherit', textAlign: 'left',
+                }}>
+                  {ws.id === null
+                    ? <House size={10} strokeWidth={1.4} style={{ flexShrink: 0 }} />
+                    : <CollectionFace col={ws} size={13} />
+                  }
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ws.name}</span>
+                  {active && <Check size={10} strokeWidth={1.5} style={{ flexShrink: 0 }} />}
+                </button>
+                {/* Kebab menu — same Edit/Delete the right-click gives, surfaced
+                    directly since right-click is easy to miss as a discovery path. */}
+                {ws.id && (
+                  <button className="cs-picker-kebab" title="More options"
+                    onClick={e => { e.stopPropagation(); setRowMenu({ x: e.clientX, y: e.clientY, col: ws }) }}
+                    style={{
+                      width: 22, height: 22, borderRadius: 5, flexShrink: 0, marginRight: 4,
+                      border: 'none', background: 'none', color: 'var(--textDim)', cursor: 'pointer',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    }}>
+                    <Ellipsis size={12} strokeWidth={2} />
+                  </button>
+                )}
+              </div>
             )
           })}
         </div>
@@ -426,7 +451,7 @@ function CollectionSwitcher({ collections, activeCollectionId, onSwitch }) {
         </button>
 
         {/* Center: icon + name */}
-        <button onClick={() => setPickerOpen(o => !o)} style={{
+        <button ref={toggleRef} onClick={() => setPickerOpen(o => !o)} style={{
           flex: 1, display: 'flex', alignItems: 'center', gap: 6, minWidth: 0,
           background: pickerOpen ? 'var(--hover)' : 'none', border: 'none', cursor: 'pointer',
           borderRadius: 6, padding: '4px 6px', fontFamily: 'inherit', transition: 'background 0.1s',
@@ -460,9 +485,46 @@ function CollectionSwitcher({ collections, activeCollectionId, onSwitch }) {
           <ChevronRight size={9} strokeWidth={1.5} />
         </button>
       </div>
+
+      {/* Right-click a row above → Edit/Delete, same pattern as the sidebar tree's collection rows */}
+      {rowMenu && (
+        <ContextMenu
+          x={rowMenu.x} y={rowMenu.y}
+          onClose={() => setRowMenu(null)}
+          items={[
+            { label: 'Edit Collection…', icon: ICON_CS_EDIT, action: () => {
+              const col = rowMenu.col
+              setEditColModal({ id: col.id, name: col.name, color: col.color || '', emoji: col.emoji || '', icon: col.icon || '' })
+            }},
+            { label: 'Delete', icon: ICON_CS_TRASH, danger: true, action: () => {
+              const col = rowMenu.col
+              // Switching off the collection being deleted so the switcher
+              // doesn't point at a dangling id afterward.
+              if (activeCollectionId === col.id) onSwitch(null)
+              useAppStore.getState().removeCollection(col.id)
+              useAppStore.getState().persistCollections()
+            }},
+          ]}
+        />
+      )}
+
+      {editColModal && (
+        <CollectionEditModal
+          col={editColModal}
+          onClose={() => setEditColModal(null)}
+          onSave={changes => {
+            useAppStore.getState().updateCollection(editColModal.id, changes)
+            useAppStore.getState().persistCollections()
+            setEditColModal(null)
+          }}
+        />
+      )}
     </div>
   )
 }
+
+const ICON_CS_EDIT  = '<path d="M11.5 1.5l3 3L5 14H2v-3l9.5-9.5z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>'
+const ICON_CS_TRASH = '<path d="M2.5 4.5h11M6.4 4.2v-1A1.2 1.2 0 0 1 7.6 2h.8a1.2 1.2 0 0 1 1.2 1.2v1M3.8 4.8l.6 8a1.5 1.5 0 0 0 1.5 1.4h4.2a1.5 1.5 0 0 0 1.5-1.4l.6-8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.6 7.3v4M9.4 7.3v4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Settings helper components — defined at module scope (not inside render)
@@ -481,7 +543,7 @@ function SettingsRow({ label, desc, children }) {
 
 function SettingsSectionLabel({ children }) {
   return (
-    <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.09em', textTransform: 'uppercase', color: 'var(--textDim)', opacity: 0.55, marginTop: 16, marginBottom: 2 }}>
+    <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.09em', textTransform: 'uppercase', color: 'var(--text)', marginTop: 16, marginBottom: 2 }}>
       {children}
     </div>
   )
@@ -674,13 +736,16 @@ export function UniversalSettingsModal({ onClose }) {
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 20000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
       onClick={isMobile ? undefined : onClose}>
-      <div style={{ position: 'relative', background: 'var(--surface)', border: '1px solid var(--border)',
+      <div style={{ position: 'relative',
+        background: 'color-mix(in srgb, var(--surfaceAlt) 96%, transparent)',
+        backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+        border: 'none',
         borderRadius: isMobile ? 0 : 10,
         width: isMobile ? '100vw' : 620,
         maxWidth: isMobile ? '100%' : '95vw',
         height: isMobile ? '100vh' : 460,
         maxHeight: isMobile ? '100%' : '90vh',
-        display: 'flex', flexDirection: 'column', boxShadow: '0 24px 80px rgba(0,0,0,0.6)' }}
+        display: 'flex', flexDirection: 'column' }}
         onClick={e => e.stopPropagation()}>
 
         {/* Header */}
@@ -1224,24 +1289,27 @@ function SideEditModal({ item, isNb, isSb, isAudio, colors, onClose, onSave }) {
   return createPortal(
     <div style={{ position:'fixed',inset:0,background:'rgba(0,0,0,0.6)',zIndex:11000,display:'flex',alignItems:'center',justifyContent:'center' }}
       onClick={onClose}>
-      <div style={{ background:'var(--surface)',border:'1px solid var(--border)',borderRadius:14,padding:24,width:320,boxShadow:'0 16px 48px rgba(0,0,0,0.5)' }}
+      <div style={{
+        background:'color-mix(in srgb, var(--surfaceAlt) 96%, transparent)',
+        backdropFilter:'blur(14px)', WebkitBackdropFilter:'blur(14px)',
+        border:'none',borderRadius:14,padding:24,width:320 }}
         onClick={e => e.stopPropagation()}>
         <div style={{ fontSize:14,fontWeight:700,marginBottom:16,color:'var(--text)' }}>{heading}</div>
         <div style={{ marginBottom:12 }}>
-          <div style={{ fontSize:11,color:'var(--textDim)',marginBottom:4,fontWeight:600,textTransform:'uppercase',letterSpacing:'0.06em' }}>Title</div>
+          <div style={{ display:'flex',alignItems:'center',gap:5,fontSize:11,color:'var(--text)',marginBottom:4,fontWeight:600,textTransform:'uppercase',letterSpacing:'0.06em' }}><Type size={11} strokeWidth={1.4} />Title</div>
           <input value={title} onChange={e => setTitle(e.target.value)}
             style={{ width:'100%',background:'var(--bg)',border:'1px solid var(--border)',color:'var(--text)',borderRadius:7,padding:'7px 10px',fontSize:13,outline:'none',boxSizing:'border-box' }} />
         </div>
         {(isAudio || (!isNb && !isSb)) && (
           <div style={{ marginBottom:12 }}>
-            <div style={{ fontSize:11,color:'var(--textDim)',marginBottom:4,fontWeight:600,textTransform:'uppercase',letterSpacing:'0.06em' }}>Author</div>
+            <div style={{ display:'flex',alignItems:'center',gap:5,fontSize:11,color:'var(--text)',marginBottom:4,fontWeight:600,textTransform:'uppercase',letterSpacing:'0.06em' }}><User size={11} strokeWidth={1.4} />Author</div>
             <input value={author} onChange={e => setAuthor(e.target.value)}
               style={{ width:'100%',background:'var(--bg)',border:'1px solid var(--border)',color:'var(--text)',borderRadius:7,padding:'7px 10px',fontSize:13,outline:'none',boxSizing:'border-box' }} />
           </div>
         )}
         {/* Cover image upload */}
         <div style={{ marginBottom:12 }}>
-          <div style={{ fontSize:11,color:'var(--textDim)',marginBottom:8,fontWeight:600,textTransform:'uppercase',letterSpacing:'0.06em' }}>Cover Image</div>
+          <div style={{ display:'flex',alignItems:'center',gap:5,fontSize:11,color:'var(--text)',marginBottom:8,fontWeight:600,textTransform:'uppercase',letterSpacing:'0.06em' }}><ImagePlus size={11} strokeWidth={1.4} />Cover Image</div>
           <div style={{ display:'flex', alignItems:'center', gap:10 }}>
             {coverDataUrl && (
               <img src={coverDataUrl} alt="Cover" style={{ width:36,height:50,objectFit:'cover',borderRadius:4,border:'1px solid var(--border)',flexShrink:0 }} />
@@ -1263,7 +1331,7 @@ function SideEditModal({ item, isNb, isSb, isAudio, colors, onClose, onSave }) {
         </div>
         {(isNb || isSb) && (
           <div style={{ marginBottom:20 }}>
-            <div style={{ fontSize:11,color:'var(--textDim)',marginBottom:8,fontWeight:600,textTransform:'uppercase',letterSpacing:'0.06em' }}>Cover Color</div>
+            <div style={{ display:'flex',alignItems:'center',gap:5,fontSize:11,color:'var(--text)',marginBottom:8,fontWeight:600,textTransform:'uppercase',letterSpacing:'0.06em' }}><Palette size={11} strokeWidth={1.4} />Cover Color</div>
             <div style={{ display:'flex',gap:8,flexWrap:'wrap' }}>
               {colors.map(c => (
                 <button key={c} onClick={() => setColor(c)} style={{
@@ -1310,17 +1378,20 @@ function CollectionEditModal({ col, onClose, onSave }) {
   return createPortal(
     <div style={{ position:'fixed',inset:0,background:'rgba(0,0,0,0.55)',zIndex:20000,display:'flex',alignItems:'center',justifyContent:'center' }}
       onClick={onClose}>
-      <div style={{ background:'var(--surface)',border:'1px solid var(--border)',borderRadius:14,padding:24,width:300,boxShadow:'0 16px 48px rgba(0,0,0,0.5)' }}
+      <div style={{
+        background:'color-mix(in srgb, var(--surfaceAlt) 96%, transparent)',
+        backdropFilter:'blur(14px)', WebkitBackdropFilter:'blur(14px)',
+        border:'none',borderRadius:14,padding:24,width:300 }}
         onClick={e => e.stopPropagation()}>
         <div style={{ fontSize:14,fontWeight:700,marginBottom:18,color:'var(--text)' }}>Edit Collection</div>
         <div style={{ marginBottom:14 }}>
-          <div style={{ fontSize:10,fontWeight:700,textTransform:'uppercase',letterSpacing:'0.08em',color:'var(--textDim)',marginBottom:5 }}>Name</div>
+          <div style={{ display:'flex',alignItems:'center',gap:5,fontSize:10,fontWeight:700,textTransform:'uppercase',letterSpacing:'0.08em',color:'var(--text)',marginBottom:5 }}><Type size={10} strokeWidth={1.4} />Name</div>
           <input ref={nameRef} value={name} onChange={e => setName(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') { if (name.trim()) onSave({ name: name.trim(), emoji, icon, color }); onClose() } }}
             style={{ width:'100%',background:'var(--bg)',border:'1px solid var(--border)',color:'var(--text)',borderRadius:7,padding:'7px 10px',fontSize:13,outline:'none',boxSizing:'border-box',fontFamily:'inherit' }} />
         </div>
         <div style={{ marginBottom:14 }}>
-          <div style={{ fontSize:10,fontWeight:700,textTransform:'uppercase',letterSpacing:'0.08em',color:'var(--textDim)',marginBottom:8 }}>Icon</div>
+          <div style={{ display:'flex',alignItems:'center',gap:5,fontSize:10,fontWeight:700,textTransform:'uppercase',letterSpacing:'0.08em',color:'var(--text)',marginBottom:8 }}><SquarePen size={10} strokeWidth={1.4} />Icon</div>
           <div style={{ display:'flex',gap:6,flexWrap:'wrap' }}>
             <button onClick={() => setIcon('')} title="No icon" style={{
               width:26,height:26,borderRadius:6,background:'var(--surfaceAlt)',
@@ -1343,7 +1414,7 @@ function CollectionEditModal({ col, onClose, onSave }) {
           </div>
         </div>
         <div style={{ marginBottom:20 }}>
-          <div style={{ fontSize:10,fontWeight:700,textTransform:'uppercase',letterSpacing:'0.08em',color:'var(--textDim)',marginBottom:8 }}>Color</div>
+          <div style={{ display:'flex',alignItems:'center',gap:5,fontSize:10,fontWeight:700,textTransform:'uppercase',letterSpacing:'0.08em',color:'var(--text)',marginBottom:8 }}><Palette size={10} strokeWidth={1.4} />Color</div>
           <div style={{ display:'flex',gap:7,flexWrap:'wrap' }}>
             <button onClick={() => setColor('')} title="No color" style={{
               width:24,height:24,borderRadius:5,background:'var(--surfaceAlt)',
@@ -2209,7 +2280,6 @@ export default function SideNav({ isSplitPane = false }) {
                 const colOpen = !!expanded[`col_${col.id}`]
                 const colItems = resolveCollectionItems(col)
                 const childCollections = (collections || []).filter(c => c.parentId === col.id)
-                const totalCount = (col.items?.length || 0) + childCollections.length
                 // depth 0 sits at the same indent as the type-bucket rows above
                 // (their icon starts right after 8px of padding); each nested
                 // level adds the same 14px NAV_ITEMS/collections always used.
@@ -2282,9 +2352,6 @@ export default function SideNav({ isSplitPane = false }) {
                         <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {col.name}
                         </span>
-                      )}
-                      {totalCount > 0 && (
-                        <span style={{ fontSize: 9, color: 'var(--textDim)', flexShrink: 0 }}>{totalCount}</span>
                       )}
                       <span className="sidenav-nav-expand" style={{ opacity: 0.65 }}>
                         <ChevronIcon open={colOpen} />

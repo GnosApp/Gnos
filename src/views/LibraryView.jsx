@@ -14,7 +14,7 @@ import { CollectionFace } from '@/lib/collectionIcons'
 import { useIsMobile } from '@/lib/useIsMobile'
 import ProfileContent from '@/components/ProfileContent'
 import { FullCalendar } from '@/components/Calendar'
-import { Archive, ArrowDownWideNarrow, ArrowRight, ArrowUpDown, ArrowUpWideNarrow, AudioLines, Book, Calendar, ChevronRight, Clock, Ellipsis, Flag, Folder, Layers, Link as LinkIcon, ListFilter, MessageSquare, Music, NotebookText, Pencil, Plus, Search, SquarePen, StickyNote, Trash2, Volume2, Waypoints, X, Zap } from 'lucide-react'
+import { AlignLeft, Archive, ArrowDownAZ, ArrowDownWideNarrow, ArrowRight, ArrowUpDown, ArrowUpWideNarrow, AudioLines, Book, Calendar, Check, ChevronRight, Clock, Ellipsis, Flag, Folder, GripVertical, ImagePlus, Layers, Link as LinkIcon, ListFilter, MessageSquare, Music, NotebookText, Palette, Pencil, Play, Plus, Search, Square, SquarePen, Star, StickyNote, Tag, Trash2, Type, User, Volume2, Waypoints, X, Zap } from 'lucide-react'
 import QuickAccess from '@/components/QuickAccess'
 export { FullCalendar } // back-compat for existing imports
 
@@ -30,6 +30,18 @@ const MusicIcon = () => (
 const PlusIcon = () => (
   <Plus size={14} strokeWidth={2} />
 )
+// Shared uppercase field-label-with-icon, used by EditItemModal and
+// KanbanCardModal (and anywhere else a form label needs one) — icon +
+// text, always var(--text) (white), never dim: a field label is
+// declaring/informing text, not secondary meta.
+function FieldLabel(props) {
+  const Icon = props.icon
+  return (
+    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 8, ...props.style }}>
+      <Icon size={11} strokeWidth={1.4} />{props.children}
+    </label>
+  )
+}
 const TABS = [
   { id: 'library',    label: 'Library' },
   { id: 'books',      label: 'Books' },
@@ -255,39 +267,41 @@ function EditItemModal({ heading, item, fields, colors = NB_COLORS, onSave, onCl
     else if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); save() }
   }
 
-  const labelStyle = { fontSize: 11, color: 'var(--textDim)', marginBottom: 5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em' }
   const inputStyle = { width: '100%', background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: 8, padding: '8px 10px', fontSize: 13, outline: 'none', boxSizing: 'border-box', fontFamily: 'inherit' }
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
       onClick={onClose} onKeyDown={onKeyDown}>
-      <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, padding: 22, width: 340, maxHeight: '88vh', overflowY: 'auto', boxShadow: '0 16px 48px rgba(0,0,0,0.5)' }}
+      <div style={{
+        background: 'color-mix(in srgb, var(--surfaceAlt) 96%, transparent)',
+        backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+        border: 'none', borderRadius: 14, padding: 22, width: 340, maxHeight: '88vh', overflowY: 'auto' }}
         onClick={e => e.stopPropagation()}>
         <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 16, color: 'var(--text)', letterSpacing: '-0.01em' }}>{heading}</div>
 
         <div style={{ marginBottom: 13 }}>
-          <div style={labelStyle}>Name</div>
+          <FieldLabel icon={Type}>Name</FieldLabel>
           <input autoFocus value={title} onChange={e => setTitle(e.target.value)}
             onFocus={e => e.target.select()} style={inputStyle} />
         </div>
 
         {has('author') && (
           <div style={{ marginBottom: 13 }}>
-            <div style={labelStyle}>Author</div>
+            <FieldLabel icon={User}>Author</FieldLabel>
             <input value={author} onChange={e => setAuthor(e.target.value)} style={inputStyle} />
           </div>
         )}
 
         {has('rating') && (
           <div style={{ marginBottom: 13 }}>
-            <div style={labelStyle}>Rating</div>
+            <FieldLabel icon={Star}>Rating</FieldLabel>
             <StarRating value={rating} onChange={setRating} />
           </div>
         )}
 
         {has('tags') && (
           <div style={{ marginBottom: 13 }}>
-            <div style={labelStyle}>Genre Tags</div>
+            <FieldLabel icon={Tag}>Genre Tags</FieldLabel>
             <input value={tagsInput} onChange={e => setTagsInput(e.target.value)}
               placeholder="fiction, sci-fi, classic" style={inputStyle} />
           </div>
@@ -295,7 +309,7 @@ function EditItemModal({ heading, item, fields, colors = NB_COLORS, onSave, onCl
 
         {has('description') && (
           <div style={{ marginBottom: 13 }}>
-            <div style={labelStyle}>Description</div>
+            <FieldLabel icon={AlignLeft}>Description</FieldLabel>
             <textarea value={description} onChange={e => setDescription(e.target.value)} rows={3}
               placeholder="Brief description or notes…"
               style={{ ...inputStyle, resize: 'vertical' }} />
@@ -304,7 +318,7 @@ function EditItemModal({ heading, item, fields, colors = NB_COLORS, onSave, onCl
 
         {has('color') && (
           <div style={{ marginBottom: 13 }}>
-            <div style={labelStyle}>Color</div>
+            <FieldLabel icon={Palette}>Color</FieldLabel>
             <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
               {colors.map(c => (
                 <button key={c} onClick={() => setColor(c)} title={c} style={{
@@ -319,7 +333,7 @@ function EditItemModal({ heading, item, fields, colors = NB_COLORS, onSave, onCl
 
         {has('image') && (
           <div style={{ marginBottom: 13 }}>
-            <div style={labelStyle}>Cover Image</div>
+            <FieldLabel icon={ImagePlus}>Cover Image</FieldLabel>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               {coverDataUrl && (
                 <img src={coverDataUrl} alt="Cover" style={{ width: 34, height: 48, objectFit: 'cover', borderRadius: 5, border: '1px solid var(--border)', flexShrink: 0 }} />
@@ -356,11 +370,14 @@ function MissingSourceModal({ book, onRemove, onClose }) {
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
       onClick={onClose} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }}>
-      <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, padding: 22, width: 360, boxShadow: '0 16px 48px rgba(0,0,0,0.5)' }}
+      <div style={{
+        background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+        backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+        border: 'none', borderRadius: 14, padding: 22, width: 360 }}
         onClick={e => e.stopPropagation()}>
         <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 8, color: 'var(--text)', letterSpacing: '-0.01em' }}>File not found</div>
         <div style={{ fontSize: 13, color: 'var(--textDim)', lineHeight: 1.5, marginBottom: 19 }}>
-          Can't find <strong style={{ color: 'var(--text)' }}>{book.title}</strong>'s <code>.epub</code> file — it may have been moved or deleted outside Gnos. Remove this book from your library? (Goes to the OS Trash, same as Delete — not permanent.)
+Can't find <strong style={{ color: 'var(--text)' }}>{book.title}</strong>'s <code>.epub</code> file — moved or deleted outside Gnos. Remove from library? (Goes to OS Trash, not permanent.)
         </div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
           <button onClick={onClose} style={{ background: 'none', border: '1px solid var(--border)', color: 'var(--textDim)', borderRadius: 8, padding: '7px 16px', fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}>Keep</button>
@@ -455,10 +472,10 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
     )
     return (
       <div className="search-dropdown">
-        <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--textDim)', opacity: 0.6 }}>Reader Profiling</div>
-        {row('on', '/perf on', 'Start measuring page flips + chapter loads', '▶', 'linear-gradient(135deg,#1a4a3e,#2ecc71)')}
+        <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text)' }}>Reader Profiling</div>
+        {row('on', '/perf on', 'Start measuring page flips + chapter loads', <Play size={16} strokeWidth={1.8} color="white" />, 'linear-gradient(135deg,#1a4a3e,#2ecc71)')}
         {row('report', '/perf report', 'Show results on screen + save to archive', '📊', 'linear-gradient(135deg,#1a3a6e,#4a90e2)')}
-        {row('off', '/perf off', 'Stop measuring, hide the overlay', '■', 'linear-gradient(135deg,#4a4a4a,#888)')}
+        {row('off', '/perf off', 'Stop measuring, hide the overlay', <Square size={16} strokeWidth={1.8} color="white" />, 'linear-gradient(135deg,#4a4a4a,#888)')}
       </div>
     )
   }
@@ -466,7 +483,7 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
   if (q.startsWith('/dev')) {
     return (
       <div className="search-dropdown">
-        <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--textDim)', opacity: 0.6 }}>Dev Commands</div>
+        <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text)' }}>Dev Commands</div>
         <button className="search-drop-item" onClick={() => { onDevCommand('onboarding'); onClose() }}>
           <div className="search-drop-cover" style={{ background: 'linear-gradient(135deg,#8b5e3c,#e8922a)', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>🧪</div>
           <div className="search-drop-info">
@@ -485,7 +502,7 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
     const todayStr = now.toDateString()
     const nbItem = (n, sub) => (
       <button key={n.id} className="search-drop-item" onClick={() => { onOpenNotebook(n); onClose() }}>
-        <div className="search-drop-cover" style={{ background: n.coverColor || '#2d1b69', boxShadow: '0 1px 6px rgba(0,0,0,0.4)' }}>
+        <div className="search-drop-cover" style={{ background: n.coverColor || '#2d1b69' }}>
           {n.coverDataUrl && <img src={n.coverDataUrl} alt="" style={{ width:'100%',height:'100%',objectFit:'cover',borderRadius:4 }} />}
         </div>
         <div className="search-drop-info">
@@ -498,7 +515,7 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
       const results = (notebooks || []).filter(n => n.dueDate && new Date(n.dueDate).toDateString() === todayStr)
       return (
         <div className="search-dropdown">
-          <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--textDim)', opacity: 0.6 }}>Due today</div>
+          <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text)' }}>Due today</div>
           {results.length === 0
             ? <div style={{ padding: '8px 14px 12px', color: 'var(--textDim)', fontSize: 13 }}>Nothing due today</div>
             : results.slice(0, 8).map(n => nbItem(n, <span style={{ color:'#b87000' }}>{formatDueBadgeLib(n.dueDate)?.text}</span>))
@@ -510,7 +527,7 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
       const results = (notebooks || []).filter(n => n.dueDate && new Date(n.dueDate) < now)
       return (
         <div className="search-dropdown">
-          <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--textDim)', opacity: 0.6 }}>Overdue</div>
+          <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text)' }}>Overdue</div>
           {results.length === 0
             ? <div style={{ padding: '8px 14px 12px', color: 'var(--textDim)', fontSize: 13 }}>No overdue notes</div>
             : results.slice(0, 8).map(n => nbItem(n, <span style={{ color:'#c02020' }}>{formatDueBadgeLib(n.dueDate)?.text}</span>))
@@ -522,7 +539,7 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
     const tagResults = (notebooks || []).filter(n => n.tags?.some(t => t.toLowerCase().includes(term)))
     return (
       <div className="search-dropdown">
-        <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--textDim)', opacity: 0.6 }}>
+        <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text)' }}>
           Notes tagged {term}
         </div>
         {tagResults.length === 0
@@ -595,7 +612,6 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
               background: (isNb || isSb || isFd)
                 ? (item.coverColor || (isNb ? '#2d1b69' : isFd ? '#7a3b8f' : '#0d5eaf'))
                 : `linear-gradient(135deg,${c1},${c2})`,
-              boxShadow: '0 1px 6px rgba(0,0,0,0.4)',
             }}>
               {item.coverDataUrl
                 ? <img src={item.coverDataUrl} alt="" style={{ width:'100%',height:'100%',objectFit:'cover',borderRadius:4 }} />
@@ -1042,7 +1058,6 @@ function KanbanCardModal({ card, onSave, onDelete, onClose }) {
   // else (subtitle, placeholders, unselected pill text, meta) stays
   // var(--textDim). Previously the labels were dim and the split between
   // white/dim elsewhere had no rule, which read as arbitrary.
-  const label   = {fontSize:11,fontWeight:600,color:'var(--text)',textTransform:'uppercase',letterSpacing:'0.05em',display:'block',marginBottom:8}
   const field   = {width:'100%',background:'var(--surfaceAlt)',border:'1px solid var(--border)',borderRadius:8,color:'var(--text)',fontSize:13,lineHeight:'20px',padding:'8px 12px',fontFamily:'inherit',outline:'none',boxSizing:'border-box',transition:'border-color 0.12s, box-shadow 0.12s'}
   // Muted border + soft ring on focus, not a full-saturation accent line —
   // that read as a harsh neon rectangle on these dark surfaces. Matches the
@@ -1054,31 +1069,30 @@ function KanbanCardModal({ card, onSave, onDelete, onClose }) {
 
   return (
     <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.55)',zIndex:4000,display:'flex',alignItems:'center',justifyContent:'center',backdropFilter:'blur(6px)'}} onClick={onClose}>
-      <div style={{background:'var(--surface)',borderRadius:16,width:440,maxWidth:'calc(100vw - 32px)',maxHeight:'calc(100vh - 48px)',display:'flex',flexDirection:'column',boxShadow:'0 40px 100px rgba(0,0,0,0.5)',border:'1px solid var(--border)'}} onClick={e=>e.stopPropagation()}>
-        {/* Header — fixed heading + subtitle, not the editable title */}
+      <div style={{
+        background:'color-mix(in srgb, var(--surfaceAlt) 96%, transparent)',
+        backdropFilter:'blur(14px)',WebkitBackdropFilter:'blur(14px)',
+        borderRadius:16,width:440,maxWidth:'calc(100vw - 32px)',maxHeight:'calc(100vh - 48px)',display:'flex',flexDirection:'column',border:'none'}} onClick={e=>e.stopPropagation()}>
+        {/* Header — fixed heading + subtitle, not the editable title. No X —
+            click-away (the overlay onClick) and the Cancel button close it. */}
         <div style={{padding:'20px 20px 16px',display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:16,flexShrink:0}}>
           <div>
             <div style={{fontSize:17,fontWeight:700,color:'var(--text)',letterSpacing:'-0.01em',lineHeight:'22px',marginBottom:4}}>{isNew?'New Task':'Edit Task'}</div>
-            <div style={{fontSize:13,fontWeight:400,lineHeight:'18px',color:'var(--textDim)'}}>{isNew?'Add a task to this column.':'Update the details for this task.'}</div>
+            <div style={{fontSize:13,fontWeight:400,lineHeight:'18px',color:'var(--textDim)'}}>{isNew?'Add a task to this column':'Update task details'}</div>
           </div>
-          <button onClick={onClose} title="Close" style={{width:28,height:28,borderRadius:8,border:'1px solid var(--border)',background:'none',color:'var(--textDim)',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}
-            onMouseEnter={e=>e.currentTarget.style.background='var(--surfaceAlt)'}
-            onMouseLeave={e=>e.currentTarget.style.background='none'}>
-            <X size={13} strokeWidth={1.6} />
-          </button>
         </div>
         {divider}
 
         {/* Body */}
         <div style={{padding:'20px 20px',display:'flex',flexDirection:'column',gap:20,overflow:'auto'}}>
           <div>
-            <label style={label}>Title</label>
+            <FieldLabel icon={Type}>Title</FieldLabel>
             <input value={title} onChange={e=>setTitle(e.target.value)} placeholder="e.g. Fix modal mobile breakpoint" autoFocus
               onFocus={onFocusRing} onBlur={onBlurRing} style={field}/>
           </div>
 
           <div>
-            <label style={label}>Priority</label>
+            <FieldLabel icon={Flag}>Priority</FieldLabel>
             <div style={{display:'flex',gap:4,background:'var(--surfaceAlt)',border:'1px solid var(--border)',borderRadius:8,padding:4}}>
               {PRIORITY_LEVELS.map(p => (
                 <button key={p.id} onClick={()=>setPriority(p.id)} title={p.label} style={{
@@ -1096,13 +1110,13 @@ function KanbanCardModal({ card, onSave, onDelete, onClose }) {
           </div>
 
           <div>
-            <label style={label}>Due Date</label>
+            <FieldLabel icon={Calendar}>Due Date</FieldLabel>
             <input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}
               onFocus={onFocusRing} onBlur={onBlurRing} style={field}/>
           </div>
 
           <div>
-            <label style={label}>Description</label>
+            <FieldLabel icon={AlignLeft}>Description</FieldLabel>
             <textarea value={description} onChange={e=>setDescription(e.target.value)} placeholder="Add more detail…" rows={3}
               onFocus={onFocusRing} onBlur={onBlurRing} style={{...field,resize:'none',lineHeight:'20px'}}/>
           </div>
@@ -1115,7 +1129,7 @@ function KanbanCardModal({ card, onSave, onDelete, onClose }) {
           {!isNew && (<>
             {divider}
             <div>
-              <label style={label}>Comments{comments.length>0?` (${comments.length})`:''}</label>
+              <FieldLabel icon={MessageSquare}>Comments{comments.length>0?` (${comments.length})`:''}</FieldLabel>
               {comments.length>0&&(
                 <div style={{marginBottom:8,display:'flex',flexDirection:'column',gap:8}}>
                   {comments.map(c=>(
@@ -1353,8 +1367,11 @@ export function KanbanBoard() {
                       transition:'box-shadow 0.15s'}} title="Set column color"/>
                   {inlineColor?.colId===col.id&&!inlineColor?.cardId&&(
                     <div data-inline-cp style={{position:'absolute',top:20,left:-4,zIndex:200,
-                      background:'var(--surface)',border:'1px solid var(--border)',borderRadius:10,
-                      padding:'8px',boxShadow:'0 8px 24px rgba(0,0,0,0.22)',
+                      background:'var(--surfaceAlt)',
+                      border:'1px solid var(--border)',
+                      boxShadow:'0 8px 24px rgba(0,0,0,0.28)',
+                      borderRadius:10,
+                      padding:'8px',
                       display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:5}}>
                       {CARD_COLORS.map(c=>(
                         <div key={c} onClick={e=>{e.stopPropagation();persist({...board,columns:board.columns.map(cl=>cl.id===col.id?{...cl,color:c}:cl)});setInlineColor(null)}}
@@ -1398,10 +1415,10 @@ export function KanbanBoard() {
                         style={{background:'var(--surfaceAlt)',border:'1px solid var(--borderSubtle)',
                           borderRadius:12,padding:'12px 13px',cursor:dragging?'grabbing':'grab',
                           opacity:dragging===card.id?0.3:1,marginBottom:8,
-                          boxShadow:'0 1px 2px rgba(0,0,0,0.12)',transition:'opacity 0.15s,box-shadow 0.12s,transform 0.12s',
+                          transition:'opacity 0.15s,transform 0.12s',
                           userSelect:'none'}}
-                        onMouseEnter={e=>{if(dragging!==card.id){e.currentTarget.style.boxShadow='0 4px 14px rgba(0,0,0,0.22)';e.currentTarget.style.transform='translateY(-1px)'}}}
-                        onMouseLeave={e=>{e.currentTarget.style.boxShadow='0 1px 2px rgba(0,0,0,0.12)';e.currentTarget.style.transform='translateY(0)'}}>
+                        onMouseEnter={e=>{if(dragging!==card.id){e.currentTarget.style.transform='translateY(-1px)'}}}
+                        onMouseLeave={e=>{e.currentTarget.style.transform='translateY(0)'}}>
                         {/* Id row — status ring + ticket code, priority flag
                             (real fields only: derived from the card's own id
                             and the user-set priority — no fabricated
@@ -1606,14 +1623,17 @@ function ProfileModal({ onClose }) {
 
   return (
     <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.6)',zIndex:2000,display:'flex',alignItems:'center',justifyContent:'center'}} onClick={isMobile ? undefined : onClose}>
-      <div style={{background:'var(--surface)',border:'1px solid var(--border)',
+      <div style={{
+        background:'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+        backdropFilter:'blur(14px)',WebkitBackdropFilter:'blur(14px)',
+        border:'none',
         borderRadius: isMobile ? 0 : 14,
         width: isMobile ? '100vw' : 700,
         maxWidth: isMobile ? '100%' : 'calc(100vw - 32px)',
         height: isMobile ? '100vh' : undefined,
         maxHeight: isMobile ? '100%' : 'calc(100vh - 48px)',
-        display:'flex',flexDirection:'column',boxShadow:'0 20px 60px rgba(0,0,0,0.6)',transition:'width 0.25s ease'}} onClick={e=>e.stopPropagation()}>
-        {/* Header */}
+        display:'flex',flexDirection:'column',transition:'width 0.25s ease'}} onClick={e=>e.stopPropagation()}>
+        {/* Header — no X, click-away (the overlay onClick) closes it */}
         {isMobile ? null : (
           <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'16px 20px 12px',borderBottom:'1px solid var(--borderSubtle)',flexShrink:0}}>
             <div style={{display:'flex',alignItems:'center',gap:10}}>
@@ -1627,11 +1647,6 @@ function ProfileModal({ onClose }) {
                 ))}
               </div>
             </div>
-            <button onClick={onClose} style={{width:24,height:24,borderRadius:6,border:'1px solid var(--border)',background:'var(--surfaceAlt)',color:'var(--textDim)',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',transition:'background 0.1s,color 0.1s,border-color 0.1s'}}
-              onMouseEnter={e=>{e.currentTarget.style.background='rgba(248,81,73,0.12)';e.currentTarget.style.color='#f85149';e.currentTarget.style.borderColor='rgba(248,81,73,0.4)'}}
-              onMouseLeave={e=>{e.currentTarget.style.background='var(--surfaceAlt)';e.currentTarget.style.color='var(--textDim)';e.currentTarget.style.borderColor='var(--border)'}}>
-              <X size={9} strokeWidth={1.5} />
-            </button>
           </div>
         )}
 
@@ -1727,7 +1742,7 @@ function ProfileModal({ onClose }) {
                         }
                         return (
                           <div key={hi} onClick={()=>toggleProfileHabit(bi,hi)} style={{display:'flex',alignItems:'center',gap:10,padding:'6px 10px',borderRadius:7,cursor:'pointer',background:done?'color-mix(in srgb, var(--accent) 8%, var(--surface))':'var(--surfaceAlt)',border:`1px solid ${done?'color-mix(in srgb, var(--accent) 25%, var(--border))':'var(--borderSubtle)'}`,transition:'background 0.12s,border-color 0.12s'}}>
-                            <div style={{width:16,height:16,borderRadius:4,flexShrink:0,border:`1.5px solid ${done?'var(--accent)':'var(--border)'}`,background:done?'var(--accent)':'none',display:'flex',alignItems:'center',justifyContent:'center',fontSize:9,color:'var(--bg)',transition:'background 0.12s,border-color 0.12s'}}>{done?'✓':''}</div>
+                            <div style={{width:16,height:16,borderRadius:4,flexShrink:0,border:`1.5px solid ${done?'var(--accent)':'var(--border)'}`,background:done?'var(--accent)':'none',display:'flex',alignItems:'center',justifyContent:'center',color:'var(--bg)',transition:'background 0.12s,border-color 0.12s'}}>{done&&<Check size={11} strokeWidth={3} />}</div>
                             <div style={{flex:1,minWidth:0,fontSize:12.5,color:'var(--text)',fontWeight:done?600:400,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}} title={hName}>{hName}</div>
                             <div style={{display:'flex',gap:2,flexShrink:0}}>
                               {last7.map(({k,isToday})=>{
@@ -1758,7 +1773,6 @@ function ProfileModal({ onClose }) {
             display:'flex', gap:2,
             background:'var(--surfaceAlt)', border:'1px solid var(--border)',
             borderRadius:12, padding:3,
-            boxShadow:'0 4px 16px rgba(0,0,0,0.2)',
           }}>
             {TABS.map(([t,l])=>(
               <button key={t} onClick={()=>setProfileTab(t)} style={{
@@ -1878,13 +1892,18 @@ function TypeFilterBtn({ typeFilter, setTypeFilter }) {
         {TYPE_FILTER_META[typeFilter].icon}
       </button>
       {dropOpen && (
-        <div style={{ position: 'absolute', top: 'calc(100% + 6px)', right: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', boxShadow: '0 12px 40px rgba(0,0,0,.45)', minWidth: 150, zIndex: 9300 }}>
+        <div style={{
+          position: 'absolute', top: 'calc(100% + 6px)', right: 0,
+          background: 'var(--surfaceAlt)',
+          border: '1px solid var(--border)',
+          boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
+          borderRadius: 10, overflow: 'hidden', minWidth: 150, zIndex: 9300 }}>
           {TYPE_FILTER_CYCLE.map(t => (
             <button key={t} onMouseDown={e => { e.preventDefault(); setTypeFilter(t); setDropOpen(false) }}
               style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 14px', border: 'none', background: 'none', width: '100%', cursor: 'pointer', textAlign: 'left', fontSize: 13, fontFamily: 'inherit', color: typeFilter === t ? 'var(--accent)' : 'var(--text)' }}>
               {TYPE_FILTER_META[t].icon}
               <span style={{ flex: 1, fontWeight: 500 }}>{TYPE_FILTER_META[t].label}</span>
-              {typeFilter === t && <span style={{ fontSize: 11, opacity: .7 }}>✓</span>}
+              {typeFilter === t && <Check size={11} strokeWidth={2} style={{ opacity: .7 }} />}
             </button>
           ))}
         </div>
@@ -1908,10 +1927,10 @@ function _itemModifiedAt(item) {
 }
 
 const SORT_META = {
-  manual:   { label: 'Manual order' },
-  name:     { label: 'Name' },
-  modified: { label: 'Date Modified' },
-  created:  { label: 'Date Created' },
+  manual:   { label: 'Manual order', icon: GripVertical },
+  name:     { label: 'Name', icon: ArrowDownAZ },
+  modified: { label: 'Date Modified', icon: Clock },
+  created:  { label: 'Date Created', icon: Calendar },
 }
 
 /** Click opens a dropdown: pick a field, or re-click the active field to flip
@@ -1939,22 +1958,28 @@ function SortFilterBtn({ sortBy, setSortBy, sortDir, setSortDir }) {
           : <ArrowUpDown size={14} strokeWidth={1.6} />}
       </button>
       {dropOpen && (
-        <div style={{ position: 'absolute', top: 'calc(100% + 6px)', right: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', boxShadow: '0 12px 40px rgba(0,0,0,.45)', minWidth: 170, zIndex: 9300 }}>
-          {Object.keys(SORT_META).map(key => (
-            <button key={key} onMouseDown={e => {
-                e.preventDefault()
-                if (key === 'manual') { setSortBy('manual'); setDropOpen(false); return }
-                if (sortBy === key) { setSortDir(d => d === 'asc' ? 'desc' : 'asc') }
-                else { setSortBy(key); setSortDir(key === 'name' ? 'asc' : 'desc') }
-                setDropOpen(false)
-              }}
-              style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 14px', border: 'none', background: 'none', width: '100%', cursor: 'pointer', textAlign: 'left', fontSize: 13, fontFamily: 'inherit', color: sortBy === key ? 'var(--accent)' : 'var(--text)' }}>
-              <span style={{ flex: 1, fontWeight: 500 }}>{SORT_META[key].label}</span>
-              {sortBy === key && (key === 'manual'
-                ? <span style={{ fontSize: 11, opacity: .7 }}>✓</span>
-                : (sortDir === 'desc' ? <ArrowDownWideNarrow size={13} strokeWidth={1.8} /> : <ArrowUpWideNarrow size={13} strokeWidth={1.8} />))}
-            </button>
-          ))}
+        <div style={{ position: 'absolute', top: 'calc(100% + 12px)', right: 0, background: 'var(--surfaceAlt)', border: '1px solid var(--border)', boxShadow: '0 8px 24px rgba(0,0,0,0.28)', borderRadius: 10, overflow: 'hidden', minWidth: 170, zIndex: 9300 }}>
+          {Object.keys(SORT_META).map(key => {
+            const Icon = SORT_META[key].icon
+            return (
+              <button key={key} onMouseDown={e => {
+                  e.preventDefault()
+                  // Stays open on selection — only the trigger button or an
+                  // outside click closes it, so direction can be flipped
+                  // without reopening the menu each time.
+                  if (key === 'manual') { setSortBy('manual'); return }
+                  if (sortBy === key) { setSortDir(d => d === 'asc' ? 'desc' : 'asc') }
+                  else { setSortBy(key); setSortDir(key === 'name' ? 'asc' : 'desc') }
+                }}
+                style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 14px', border: 'none', background: 'none', width: '100%', cursor: 'pointer', textAlign: 'left', fontSize: 13, fontFamily: 'inherit', color: sortBy === key ? 'var(--accent)' : 'var(--text)' }}>
+                <Icon size={14} strokeWidth={1.6} style={{ flexShrink: 0, opacity: sortBy === key ? 1 : 0.7 }} />
+                <span style={{ flex: 1, fontWeight: 500 }}>{SORT_META[key].label}</span>
+                {sortBy === key && (key === 'manual'
+                  ? <Check size={11} strokeWidth={2} style={{ opacity: .7 }} />
+                  : (sortDir === 'desc' ? <ArrowDownWideNarrow size={13} strokeWidth={1.8} /> : <ArrowUpWideNarrow size={13} strokeWidth={1.8} />))}
+              </button>
+            )
+          })}
         </div>
       )}
     </div>
@@ -2342,6 +2367,15 @@ export default function LibraryView() {
       setToast({ message: 'Importing…' })
       const { added, errors } = await importBooks([file])
       for (const book of added) addBook(book)
+      // Read fresh from the store, not the closed-over prop — this
+      // listener is registered once (stable addBook/persistLibrary deps)
+      // so a captured activeCollectionId would go stale the moment the
+      // user switched collections.
+      const curColId = useAppStore.getState().activeCollectionId
+      if (added.length && curColId) {
+        for (const book of added) useAppStore.getState().addToCollection(curColId, book.id)
+        useAppStore.getState().persistCollections()
+      }
       if (added.length) await persistLibrary()
       if (errors.length) setToast({ message: errors[0], error: true })
       else if (added.length) setToast({ message: `Added ${added.length} book${added.length > 1 ? 's' : ''}!` })
@@ -2381,6 +2415,12 @@ export default function LibraryView() {
     setToast({ message: 'Importing…' })
     const { added, errors } = await importBooks(files)
     for (const book of added) addBook(book)
+    // Imported while a collection was open — file into it, same as the
+    // inline-create paths (notebook/sketchbook/deck) already do.
+    if (added.length && activeCollectionId) {
+      for (const book of added) addToCollection(activeCollectionId, book.id)
+      persistCollections()
+    }
     if (added.length) await persistLibrary()
     if (errors.length) setToast({ message: errors[0], error: true })
     else if (added.length) setToast({ message: `Added ${added.length} book${added.length > 1 ? 's' : ''}!` })
@@ -2398,6 +2438,7 @@ export default function LibraryView() {
       try {
         const book = await importAudioFolder(e.target.files)
         addBook(book)
+        if (activeCollectionId) { addToCollection(activeCollectionId, book.id); persistCollections() }
         await persistLibrary()
         setToast({ message: `Imported "${book.title}" — ${book.totalChapters} chapters!` })
       } catch (err) {
@@ -2408,6 +2449,7 @@ export default function LibraryView() {
       try {
         const book = await importAudioFile(files[0])
         addBook(book)
+        if (activeCollectionId) { addToCollection(activeCollectionId, book.id); persistCollections() }
         await persistLibrary()
         setToast({ message: `Added "${book.title}"!` })
       } catch (err) {
@@ -3126,7 +3168,7 @@ export default function LibraryView() {
               if (!subCols.length) return null
               return (
                 <div style={{ marginBottom: 14 }}>
-                  <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--textDim)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 6 }}>Sub-collections</div>
+                  <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 6 }}>Sub-collections</div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                     {subCols.map(sc => (
                       <button key={sc.id} data-collection-id={sc.id} onClick={() => setActiveCollection(sc.id)} style={{ fontSize: 11, fontWeight: 600, padding: '4px 10px', borderRadius: 7, border: dropId === sc.id ? '1px dashed var(--accent)' : `1px solid ${sc.color || 'var(--border)'}`, background: dropId === sc.id ? 'color-mix(in srgb, var(--accent) 18%, transparent)' : 'none', color: sc.color || 'var(--text)', cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -3242,7 +3284,7 @@ export default function LibraryView() {
                       background: 'var(--surfaceAlt)', boxSizing: 'border-box',
                       outline: dropId === col.id ? '2px dashed var(--accent)' : '1px solid var(--border)',
                       outlineOffset: -1,
-                      boxShadow: dropId === col.id ? '0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent)' : '0 2px 10px rgba(0,0,0,0.14)',
+                      boxShadow: dropId === col.id ? '0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent)' : 'none',
                       transform: dropId === col.id ? 'scale(0.96)' : 'scale(1)',
                       transition: 'transform 0.12s, box-shadow 0.12s',
                     }}>
@@ -3366,9 +3408,11 @@ export default function LibraryView() {
       <style>{`
         .search-dropdown {
           position: absolute; top: calc(100% + 6px); left: 0; right: 0;
-          background: var(--surface); border: 1px solid var(--border);
+          background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+          backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+          border: 1px solid var(--border);
           border-radius: 10px; overflow: hidden;
-          box-shadow: 0 12px 32px rgba(0,0,0,0.45); z-index: 9000;
+          z-index: 9000;
           max-height: 360px; overflow-y: auto;
         }
         /* .search-drop-* rules moved to global.css so the titlebar SearchDropdown
@@ -3383,9 +3427,10 @@ export default function LibraryView() {
         <div className="lib-bulk-bar" style={{
           position: 'fixed', bottom: 24, left: '50%', transform: 'translateX(-50%)',
           zIndex: 9000, display: 'flex', alignItems: 'center', gap: 8,
-          background: 'var(--surface)', border: '1px solid var(--border)',
+          background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+          backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+          border: 'none',
           borderRadius: 14, padding: '10px 16px',
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           animation: 'bulk-bar-in 0.18s cubic-bezier(0.2, 0.8, 0.3, 1)',
         }}>
           {/* Exponential ease-out, not the old bounce/overshoot curve —
@@ -3409,9 +3454,10 @@ export default function LibraryView() {
             {bulkColPicker && (
               <div style={{
                 position: 'absolute', bottom: 'calc(100% + 6px)', left: 0,
-                background: 'var(--surface)', border: '1px solid var(--border)',
-                borderRadius: 10, padding: 4, minWidth: 180,
-                boxShadow: '0 8px 24px rgba(0,0,0,0.4)', zIndex: 100,
+                background: 'var(--surfaceAlt)',
+                border: '1px solid var(--border)',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
+                borderRadius: 10, padding: 4, minWidth: 180, zIndex: 100,
               }}>
                 {(collections || [])
                   .filter(c => c.name !== 'quicknotes')

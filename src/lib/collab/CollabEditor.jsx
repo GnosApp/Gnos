@@ -58,7 +58,7 @@ import { collabAssetsFacet, collabImagePlugin } from './assetsPlugin'
 import { publishGuestAsset } from './guestAssets'
 import {
   makeSafeExt, makeTheme, makeHighlight, makeFormatKeys, makeTableCommand, makeLinkCommands,
-  makeSmartEnter, makePairInputHandler, makeGhostHintPlugin, makeMathCalcPlugin,
+  makeSmartEnter, makePairInputHandler, makeGhostHintPlugin, makeMathCalcPlugin, makeSlashSource,
   makeLivePlugin, makeCheckboxHandler, makeStatusHandler, makeHeadingFoldHandler, makeWikiHandler,
   makeMathClickHandler, makeTodoHandler, makeTaskHandler, makeLinkHandler, makeSourcePlugin,
 } from '@/lib/notebookEditor'
@@ -234,10 +234,19 @@ function buildLiveExtensions({ onPickRef, assets, mode = 'live' }) {
     ...safeExt('smart-enter', () => makeSmartEnter(cm)),
     ...safeExt('pair-input', () => makePairInputHandler(cm)),
     ...safeExt('ghost-hint', () => makeGhostHintPlugin(cm)),
-    // Math.js inline calculator — owns the editor's single autocompletion();
-    // the guest gets no slash-menu source (that's the `/color` family's own
-    // dropdown, not ported this pass — see header).
-    ...safeExt('math-calc', () => makeMathCalcPlugin(cm, [])),
+    // Math.js inline calculator — owns the editor's single autocompletion().
+    // BUG FIXED HERE ("/commands don't list to non-host users"): this used
+    // to hardcode `[]` here — no `makeSlashSource()` at all — on a comment
+    // that conflated two unrelated things: the `/color /font /spacing
+    // /size /align /columns` family's own FLOATING PICKER UI (genuinely not
+    // ported, see this file's own header) is a completely separate inline-
+    // command system from the plain `/`-menu below, which lists things like
+    // /table, /math, /kanban, /linkf — every one of which this file already
+    // implements (see makeLivePlugin below, and `/linkf`'s own guestAssets.js
+    // wiring). Only in `mode === 'live'` — Source mode's own CM6 instance
+    // has no widget zoo to insert INTO, matching NotebookView.jsx's own
+    // identical gate.
+    ...safeExt('math-calc', () => makeMathCalcPlugin(cm, mode === 'live' ? [makeSlashSource()] : [])),
     ...(mode === 'live' ? [
       // Live decorations — the widget zoo itself. `notebooks`/`library`/
       // `sketchbooks`/`flashcardDecks` all `[]`, `notebookDir` null,

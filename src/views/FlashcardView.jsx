@@ -907,7 +907,7 @@ export default function FlashcardView() {
     const days = ['M','T','W','T','F','S','S']
     return (
       <div style={{ display:'flex', alignItems:'center', gap:5 }}>
-        <span style={{ fontSize:10, fontWeight:700, color:'var(--textDim)', letterSpacing:'0.08em', textTransform:'uppercase' }}>Streak</span>
+        <span style={{ fontSize:10, fontWeight:700, color:'var(--text)', letterSpacing:'0.08em', textTransform:'uppercase' }}>Streak</span>
         <div style={{ display:'flex', gap:3 }}>
           {days.map((d, i) => (
             <div key={i} title={d} style={{

@@ -25,6 +25,7 @@ tauri = { version = "2.10.3", features = ["protocol-asset", "macos-private-api",
 tauri-plugin-log = "2"
 tauri-plugin-fs = "2.4.5"
 tauri-plugin-deep-link = "2.4.7"
+tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2.6.0"
 tauri-plugin-shell = "2"
 tauri-plugin-updater = "2"
@@ -35,9 +36,10 @@ trash = "5"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 
-# ── macOS EventKit (system calendar read) ──
+# ── macOS EventKit (system calendar read) + AppKit (native share sheet) ──
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSDate", "NSString", "NSArray", "NSCalendar", "NSTimeZone"] }
+objc2-foundation = { version = "0.3", features = ["NSDate", "NSString", "NSArray", "NSCalendar", "NSTimeZone", "NSURL", "NSGeometry", "objc2-core-foundation"] }
 objc2-event-kit = { version = "0.3", features = ["EKEventStore", "EKEvent", "EKCalendarItem", "EKCalendar", "EKTypes", "EKParticipant"] }
 block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSSharingService", "NSView", "NSResponder"] }

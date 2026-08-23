@@ -502,6 +502,78 @@ async fn prewarm_profile_window(app: tauri::AppHandle) -> Result<(), String> {
     build_or_show_profile_window(&app, false)
 }
 
+// ── Quick View (PDF opened from Finder) ────────────────────────────────────
+
+/// Path stashed for the quick-view window to read back on mount. Set right
+/// before the window is created/shown; the frontend pulls it via
+/// `quick_view_get_path` once its listener is ready, so we never race an
+/// `emit` against a webview that hasn't booted yet (see open_quick_view).
+struct QuickViewState(std::sync::Mutex<Option<String>>);
+
+/// Only PDFs get the quick-view treatment — books (epub) need the full
+/// library import to have anything to render (chapters, cover, progress),
+/// so a non-pdf open just falls through to the normal main-window import
+/// flow instead.
+fn is_pdf_path(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("pdf"))
+        .unwrap_or(false)
+}
+
+/// Show (or build) the single reused "quickview" window for a PDF path opened
+/// from Finder. One window total, not one per file — reopening a second PDF
+/// while the first quick-view is open just re-points the same window, same
+/// as the profile/settings singletons above.
+fn open_quick_view(app: &tauri::AppHandle, path: String) {
+    if !is_pdf_path(&path) {
+        return;
+    }
+
+    if let Some(state) = app.try_state::<QuickViewState>() {
+        *state.0.lock().unwrap() = Some(path.clone());
+    }
+
+    if let Some(win) = app.get_webview_window("quickview") {
+        win.show().ok();
+        win.set_focus().ok();
+        let _ = win.emit("quickview:open", &path);
+        return;
+    }
+
+    let builder = tauri::WebviewWindowBuilder::new(
+        app,
+        "quickview",
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("Gnos — Quick View")
+    .inner_size(900.0, 700.0)
+    .min_inner_size(500.0, 400.0);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
+
+    match builder.build() {
+        Ok(win) => {
+            let _ = win.set_focus();
+            // No emit here — the webview hasn't loaded/mounted its listener
+            // yet. The frontend calls quick_view_get_path on mount instead,
+            // which reads the same QuickViewState set above.
+        }
+        Err(e) => eprintln!("[Gnos] quick view window failed: {}", e),
+    }
+}
+
+/// Frontend pull for the path stashed by open_quick_view — called once on
+/// the quickview window's mount, and again on `quickview:open` for a reused
+/// window (a second file opened while quick-view is already showing).
+#[tauri::command]
+async fn quick_view_get_path(state: tauri::State<'_, QuickViewState>) -> Result<Option<String>, String> {
+    Ok(state.0.lock().unwrap().clone())
+}
+
 /// Open a folder in the system file manager (Finder on macOS, Explorer on Windows, etc.)
 #[tauri::command]
 async fn open_in_finder(path: String) -> Result<(), String> {
@@ -518,6 +590,94 @@ async fn open_in_finder(path: String) -> Result<(), String> {
         Command::new("xdg-open").arg(&path).spawn().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Reveal a single file in the system file manager WITH IT SELECTED (Finder
+/// on macOS, Explorer on Windows) — unlike `open_in_finder` above, which
+/// opens a path in its default app/location. PdfView's "Share" writes the
+/// exported pdf to a temp file and calls this, so the file lands selected in
+/// Finder and the user can right-click → Share → AirDrop/Mail/Messages —
+/// the real native share sheet, without this app driving any share UI itself.
+#[tauri::command]
+async fn reveal_file_selected(path: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").args(["-R", &path]).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer").args(["/select,", &path]).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let dir = std::path::Path::new(&path)
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or(path.clone());
+        Command::new("xdg-open").arg(dir).spawn().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// The real macOS share sheet (NSSharingServicePicker) — AirDrop, Mail,
+/// Messages, Notes, and whatever other share extensions are installed —
+/// anchored to the main window and populated with the given file. Runs on
+/// the main thread (AppKit requirement) via `run_on_main_thread`; the
+/// command itself returns as soon as that's scheduled, not when the picker
+/// closes. PdfView's "Share" button tries this first and falls back to
+/// `reveal_file_selected` (and ultimately a plain Save dialog) if it errors
+/// or isn't available, since this is the one piece of new native UI code in
+/// this app and I can't click-test it myself in this environment — treat it
+/// as unverified until you've tried it in the real app.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn share_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window not found".to_string())?;
+    app.run_on_main_thread(move || unsafe {
+        let Ok(ns_view_ptr) = window.ns_view() else { return };
+        if ns_view_ptr.is_null() {
+            return;
+        }
+        let view: &objc2_app_kit::NSView = &*(ns_view_ptr as *const objc2_app_kit::NSView);
+
+        let ns_path = objc2_foundation::NSString::from_str(&path);
+        let url = objc2_foundation::NSURL::fileURLWithPath(&ns_path);
+        // NSArray<NSURL> → the bare &NSArray (= NSArray<AnyObject>) initWithItems
+        // wants. ObjC generics are erased at runtime — same class, same layout —
+        // so a pointer reinterpret here is the standard escape hatch objc2 itself
+        // doesn't paper over with a safe coercion.
+        let items: objc2::rc::Retained<objc2_foundation::NSArray<objc2_foundation::NSURL>> =
+            objc2_foundation::NSArray::from_slice(&[&*url]);
+        let items_ref: &objc2_foundation::NSArray =
+            &*(objc2::rc::Retained::as_ptr(&items) as *const objc2_foundation::NSArray);
+
+        use objc2::AnyThread;
+        let picker_alloc = objc2_app_kit::NSSharingServicePicker::alloc();
+        let picker = objc2_app_kit::NSSharingServicePicker::initWithItems(picker_alloc, items_ref);
+
+        // Anchor near the top-right of the webview — close enough to the
+        // titlebar Share button without needing exact click coordinates
+        // (which would mean reasoning about AppKit's flipped-view Y axis
+        // vs. the browser's — not worth the risk for a 1pt anchor rect).
+        let bounds = view.bounds();
+        let rect = objc2_foundation::NSRect {
+            origin: objc2_foundation::NSPoint {
+                x: (bounds.size.width - 24.0).max(0.0),
+                y: (bounds.size.height - 24.0).max(0.0),
+            },
+            size: objc2_foundation::NSSize { width: 1.0, height: 1.0 },
+        };
+        picker.showRelativeToRect_ofView_preferredEdge(rect, view, objc2_foundation::NSRectEdge::MinY);
+    })
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+async fn share_file(_path: String) -> Result<(), String> {
+    Err("native share is only available on macOS".to_string())
 }
 
 /// Copy a file's bytes — used for drag-drop from Finder where FS scope may not cover the path
@@ -737,12 +897,24 @@ async fn piper_install_bundled(app: tauri::AppHandle) -> Result<Vec<String>, Str
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
+    .manage(QuickViewState(std::sync::Mutex::new(None)))
     .plugin(tauri_plugin_updater::Builder::new().build())
     .plugin(tauri_plugin_process::init())
     .plugin(tauri_plugin_fs::init())
     .plugin(tauri_plugin_deep_link::init())
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_shell::init())
+    // Second launch (e.g. double-clicking another PDF in Finder while Gnos
+    // is already running) gets its argv forwarded here instead of spawning a
+    // duplicate process. argv[0] is the exe path, so a real file path (if
+    // the OS launched us with one) is argv[1]. Cold launches with a file
+    // already open are instead caught by the RunEvent::Opened arm below —
+    // this handler only covers the "app already running" case.
+    .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+      if let Some(path) = argv.get(1) {
+        open_quick_view(app, path.clone());
+      }
+    }))
     .plugin(
       tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, _shortcut, event| {
@@ -768,6 +940,14 @@ pub fn run() {
         .item(&PredefinedMenuItem::separator(handle)?)
         .item(&tauri::menu::MenuItem::with_id(handle, "open_profile", "Profile…", true, None::<&str>)?)
         .item(&tauri::menu::MenuItem::with_id(handle, "profile_settings", "Settings…", true, Some("CmdOrCtrl+,"))?)
+        .build()?;
+
+      // PDF editor save/export — id-routed through the same "menu" event as
+      // everything else (see .on_menu_event below); App.jsx only acts on
+      // these while the pdf view is active, so they're harmless elsewhere.
+      let file_menu = SubmenuBuilder::new(handle, "File")
+        .item(&tauri::menu::MenuItem::with_id(handle, "pdf_save", "Save", true, Some("CmdOrCtrl+S"))?)
+        .item(&tauri::menu::MenuItem::with_id(handle, "pdf_export", "Share / Export PDF…", true, Some("CmdOrCtrl+Shift+S"))?)
         .build()?;
 
       let books = SubmenuBuilder::new(handle, "Books")
@@ -818,7 +998,7 @@ pub fn run() {
         .build()?;
 
       let menu = MenuBuilder::new(handle)
-        .items(&[&gnos, &edit, &books, &actions, &view, &window_menu])
+        .items(&[&gnos, &file_menu, &edit, &books, &actions, &view, &window_menu])
         .build()?;
 
       app.set_menu(menu)?;
@@ -870,6 +1050,8 @@ pub fn run() {
       plugin_uninstall,
       copy_file_bytes,
       open_in_finder,
+      reveal_file_selected,
+      share_file,
       quick_note_toggle,
       move_to_trash,
       hide_path,
@@ -877,6 +1059,7 @@ pub fn run() {
       open_settings_window,
       open_profile_window,
       prewarm_profile_window,
+      quick_view_get_path,
       create_inline_webview,
       reposition_inline_webview,
       close_inline_webview,
@@ -897,6 +1080,20 @@ pub fn run() {
       }
       app.emit("menu", id).unwrap();
     })
-    .run(tauri::generate_context!())
-    .expect("error while running tauri application");
+    .build(tauri::generate_context!())
+    .expect("error while building tauri application")
+    .run(|app_handle, event| {
+      // Cold launch with a file already attached (double-click in Finder
+      // when Gnos isn't running) surfaces here rather than through argv —
+      // macOS in particular delivers it as an Opened event, not a CLI arg.
+      // The already-running case is handled by the single-instance plugin
+      // above instead; this arm only fires once, at startup.
+      if let tauri::RunEvent::Opened { urls } = event {
+        for url in urls {
+          if let Ok(path) = url.to_file_path() {
+            open_quick_view(app_handle, path.to_string_lossy().to_string());
+          }
+        }
+      }
+    });
 }

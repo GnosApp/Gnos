@@ -50,7 +50,14 @@
 }
 
 * { box-sizing: border-box; }
-html, body, #root { height: 100%; margin: 0; }
+/* `overflow-x: hidden` on all three — the mobile side-scroll bug: nothing
+ * in this page needs to scroll sideways, but nothing was stopping it either
+ * (a code block or table one pixel wider than its own `overflow-x: auto`
+ * container was enough to widen the whole page). Paired with the viewport
+ * meta's `user-scalable=no` above (collab.html) — that stops pinch-zoom
+ * from widening the viewport itself, this stops any single element from
+ * doing the same from the inside. */
+html, body, #root { height: 100%; margin: 0; overflow-x: hidden; }
 /* iOS Safari's address bar eats into `100vh` (it's the LAYOUT viewport,
  * not what's actually visible), which used to squash/clip this page's
  * centered screens on mobile. `100dvh` tracks the real visible height;
@@ -348,6 +355,22 @@ body {
     .cm-fold-arrow:hover { color: var(--text); background: var(--surfaceAlt); }
     /* Narrow the gutter reach on small screens so the arrow doesn't clip out */
     @media (max-width: 640px) { .cm-fold-arrow { left: -18px; } }
+
+    /* Preview-mode collapse arrow (hydrateFoldArrows, notebookEditor.jsx) —
+     * a real inline sibling of the heading text, not `.cm-fold-arrow`'s
+     * absolute-negative-left gutter positioning: Preview headings have no
+     * reserved gutter margin the way a `.cm-line` does inside the live
+     * editor, so that same negative offset would sit off the left edge of
+     * `.gm-prose`'s own padding, clipped. */
+    .nb-fold-arrow {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 16px; height: 16px; margin-right: 6px; vertical-align: middle;
+      color: var(--textDim); cursor: pointer; border-radius: 3px;
+      transition: color .12s, background .12s;
+    }
+    .nb-fold-arrow svg { transition: transform .12s ease; }
+    .nb-fold-arrow.nb-fold-arrow-open svg { transform: rotate(90deg); }
+    .nb-fold-arrow:hover { color: var(--text); background: var(--surfaceAlt); }
 
     /* Headings — weight, size, rhythm identical to preview */
     .nb-live .cm-lv-h1 {

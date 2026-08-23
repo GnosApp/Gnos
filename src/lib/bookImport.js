@@ -10,6 +10,7 @@ import { openPdf } from '@/lib/pdfjs'
 import { parseEpub } from '@/lib/epubParser'
 import { saveBookContent, saveAudiobookMeta, writeAudioFile } from '@/lib/storage'
 import { readFileAsDataURL } from '@/lib/utils'
+import { extractEmbeddedCover } from '@/lib/audioTags'
 
 // ── Book ID generator ─────────────────────────────────────────────────────────
 
@@ -125,8 +126,13 @@ export async function importAudioFile(file) {
   }
 
   // Write raw audio bytes directly to disk — no base64 overhead
-  const bytes = new Uint8Array(await file.arrayBuffer())
+  const arrayBuffer = await file.arrayBuffer()
+  const bytes = new Uint8Array(arrayBuffer)
   await writeAudioFile(book, `audio.${ext}`, bytes)
+
+  // Pull embedded cover art (ID3 APIC / MP4 covr) if the file carries one
+  book.coverDataUrl = extractEmbeddedCover(arrayBuffer, ext)
+
   await saveAudiobookMeta(book)
   return book
 }
@@ -166,9 +172,15 @@ export async function importAudioFolder(files) {
       .replace(/[_-]/g, ' ')
       .trim()
     // Write raw bytes directly — no base64 overhead
-    const bytes = new Uint8Array(await file.arrayBuffer())
+    const arrayBuffer = await file.arrayBuffer()
+    const bytes = new Uint8Array(arrayBuffer)
     await writeAudioFile(book, `chapter_${i}.${ext}`, bytes)
     chapters.push({ title: chapterTitle, index: i, ext })
+
+    // Use the first chapter carrying embedded art as the book-level cover
+    if (!book.coverDataUrl) {
+      book.coverDataUrl = extractEmbeddedCover(arrayBuffer, ext)
+    }
   }
 
   book.audioChapters = chapters

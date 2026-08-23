@@ -2,7 +2,14 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- `maximum-scale=1, user-scalable=no` locks out mobile pinch-zoom/
+         viewport-resize — "resizing the screen shouldn't be allowed in the
+         browser on mobile" — pinch-zoom was also the root cause of the
+         unwanted horizontal scroll on phone widths: a user pinching (even
+         briefly, even by accident) leaves Safari/Chrome's own viewport
+         wider than the layout, and everything scaled to fit that width
+         reads as sideways-scrollable until the zoom resets. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Gnos</title>
     <link rel="icon" href="/book.svg" type="image/svg+xml">
     <!-- Self-hosted webfonts — Fontshare (Clash Display, Satoshi, Switzer,

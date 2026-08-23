@@ -1547,7 +1547,14 @@ export function blockToHtml(raw, notebooks, library, footnotesBuf, sketchbooks =
   if (hm) {
     const lv = hm[1].length
     const id = ` id="${esc(hm[3] || _slugify(hm[2]))}"`
-    return `<h${lv}${id}>${il(hm[2])}</h${lv}>`
+    // `data-fold-lv` — a plain marker, no arrow markup baked in here.
+    // `hydrateFoldArrows()` (below) decides, per heading, whether there's
+    // any foldable content after it (DOM-sibling-order, post-mount) and
+    // only then injects the arrow — cheaper than re-deriving "does this
+    // heading have content under it" from `raw`/`blocks` at string-build
+    // time, and matches the hydrateMathNodes/hydrateDiagrams pattern this
+    // renderer already uses for anything that needs a post-mount pass.
+    return `<h${lv}${id} data-fold-lv="${lv}">${il(hm[2])}</h${lv}>`
   }
 
   if (/^(---+|\*\*\*+|___+)$/.test(first.trim())) return '<hr>'
@@ -1933,6 +1940,44 @@ export function hydrateMathNodes(container) {
         katex.render(latex, el, { displayMode: display, throwOnError: false, strict: false })
       } catch { el.textContent = latex }
     })
+  })
+}
+
+// Collapse arrows for Preview mode — the CM6-only `FoldArrowWidget`/
+// `makeHeadingFoldHandler` above only exist inside a live CM6 instance
+// (they toggle CM6's native fold state), which Preview mode's plain
+// `dangerouslySetInnerHTML` output has no access to at all — Preview
+// headings rendered with literally no fold affordance until this ("viewers
+// need to be stuck in preview mode, but in preview mode users should be
+// able to click the collapse arrows").
+//
+// Sibling-order based, not CM6-fold-state based: `renderMarkdown`'s own
+// output is a FLAT run of sibling block elements (see its own `data-bi`
+// comment) — a heading's "section" is just every sibling after it up to
+// the next heading whose level is <= its own, exactly the same rule
+// CM6's own fold range uses, just read off the DOM instead of the doc.
+export function hydrateFoldArrows(container) {
+  const heads = container.querySelectorAll('[data-fold-lv]')
+  heads.forEach(h => {
+    const lv = +h.dataset.foldLv
+    const section = []
+    for (let sib = h.nextElementSibling; sib; sib = sib.nextElementSibling) {
+      const m = /^H([1-6])$/.exec(sib.tagName)
+      if (m && +m[1] <= lv) break
+      section.push(sib)
+    }
+    if (!section.length) return // nothing under this heading — no arrow at all, matches the CM6 widget's own "only when foldable" rule
+    const btn = document.createElement('span')
+    btn.className = 'nb-fold-arrow nb-fold-arrow-open'
+    btn.title = 'Collapse section'
+    btn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.57" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>'
+    btn.addEventListener('click', e => {
+      e.stopPropagation()
+      const expanded = btn.classList.toggle('nb-fold-arrow-open')
+      section.forEach(el => { el.style.display = expanded ? '' : 'none' })
+      btn.title = expanded ? 'Collapse section' : 'Expand section'
+    })
+    h.prepend(btn)
   })
 }
 
@@ -6030,13 +6075,95 @@ export function makeInlineCmdCloseHandler(cm) {
 // `new` — see WikiWidget's own header comment for why those two must stay
 // visually and semantically distinct.
 //
+// ─── Heading fold persistence — key headings by "text#nth-occurrence" ───────
+// Line numbers/char offsets drift on every edit, so folded sections are
+// remembered by their heading text instead. Two identically-named headings
+// fold/unfold together (their key collides) — a known, accepted tradeoff,
+// not a bug: real per-heading identity would need IDs threaded through the
+// markdown itself.
+function _headingKey(text, seenCounts) {
+  const key = text.trim()
+  const n = seenCounts.get(key) || 0
+  seenCounts.set(key, n + 1)
+  return `${key}#${n}`
+}
+
+/** Walk the live doc's headings + current fold state, return the list of
+ *  "text#n" keys for every folded section. Call after any fold/unfold to
+ *  get what to persist. */
+export function getFoldedHeadingKeys(view, cm) {
+  const { syntaxTree, foldedRanges } = cm.language
+  const keys = []
+  try {
+    const state = view.state
+    const doc = state.doc
+    const seenCounts = new Map()
+    const folded = foldedRanges(state)
+    syntaxTree(state).iterate({
+      enter(node) {
+        if (!/^ATXHeading[1-6]$/.test(node.name)) return
+        const line = doc.lineAt(node.from)
+        const text = doc.sliceString(node.from, line.to).replace(/^#{1,6}\s*/, '')
+        const key = _headingKey(text, seenCounts)
+        let isFolded = false
+        folded.between(line.to, line.to, (rf) => { if (rf === line.to) isFolded = true })
+        if (isFolded) keys.push(key)
+      },
+    })
+  } catch { /* best-effort — a bad parse just means nothing gets saved this tick */ }
+  return keys
+}
+
+/** Compute the fold effects to dispatch right after mount, so a note reopens
+ *  with the same sections collapsed it had when last edited. `foldedKeys` is
+ *  the array persisted on the notebook (`notebook.foldedHeadings`). Mirrors
+ *  the fold-range math in makeLivePlugin's own heading pre-scan below —
+ *  kept as a separate simpler pass since this runs once at mount, not on
+ *  every decoration rebuild. */
+export function buildInitialFoldEffects(view, cm, foldedKeys) {
+  if (!foldedKeys?.length) return []
+  const { syntaxTree, foldEffect } = cm.language
+  const wanted = new Set(foldedKeys)
+  const effects = []
+  try {
+    const state = view.state
+    const doc = state.doc
+    const seenCounts = new Map()
+    const headings = []
+    syntaxTree(state).iterate({
+      enter(node) {
+        if (!/^ATXHeading[1-6]$/.test(node.name)) return
+        const line = doc.lineAt(node.from)
+        const text = doc.sliceString(node.from, line.to).replace(/^#{1,6}\s*/, '')
+        headings.push({ line, level: +node.name.slice(-1), key: _headingKey(text, seenCounts) })
+      },
+    })
+    for (let i = 0; i < headings.length; i++) {
+      const h = headings[i]
+      if (!wanted.has(h.key)) continue
+      let endPos = doc.length
+      for (let j = i + 1; j < headings.length; j++) {
+        if (headings[j].level <= h.level) { endPos = headings[j].line.from; break }
+      }
+      const foldFrom = h.line.to
+      const foldTo = endPos > foldFrom ? (endPos - (endPos < doc.length ? 1 : 0)) : foldFrom
+      if (foldTo <= foldFrom) continue
+      effects.push(foldEffect.of({ from: foldFrom, to: foldTo }))
+    }
+  } catch { /* best-effort — a bad parse just means folds don't restore this time */ }
+  return effects
+}
+
 // `questionStoreApi` — optional `{ getFlashcardDecks(), addCardToDeck() }`,
 // threaded straight to every `QuestionWidget` — see its own header comment
 // for why this is injected rather than read from a hard `useAppStore`
 // import. `null` (NotebookView.jsx passes a real one; nothing else does yet)
 // makes a `?[question]` widget behave exactly as before this param existed —
 // empty deck list, add-to-deck a no-op.
-export function makeLivePlugin(cm, RangeSetBuilder, notebooks, library, sketchbooks = [], flashcardDecks = [], notebookDir = null, isPreview = false, assets = null, hasVault = true, questionStoreApi = null) {
+// `onFoldsChanged(keys)` — optional, called with the fresh
+// getFoldedHeadingKeys() result whenever a fold/unfold transaction lands.
+// NotebookView.jsx debounce-persists it into the notebook's meta.
+export function makeLivePlugin(cm, RangeSetBuilder, notebooks, library, sketchbooks = [], flashcardDecks = [], notebookDir = null, isPreview = false, assets = null, hasVault = true, questionStoreApi = null, onFoldsChanged = null) {
   const { ViewPlugin, Decoration, WidgetType } = cm.view
   const { StateField } = cm.state
   const { syntaxTree, foldedRanges, foldEffect, unfoldEffect } = cm.language
@@ -6177,7 +6304,7 @@ export function makeLivePlugin(cm, RangeSetBuilder, notebooks, library, sketchbo
     // heading of equal-or-higher level, or doc end) needs the full heading list
     // up front, so this runs as its own light pass before the main walk below.
     const _foldInfo = new Map() // headingLinePos -> { foldFrom, foldTo, collapsed }
-    if (!isPreview) {
+    {
       try {
         const _headings = []
         syntaxTree(state).iterate({
@@ -6330,7 +6457,9 @@ export function makeLivePlugin(cm, RangeSetBuilder, notebooks, library, sketchbo
                 if (child.name === 'HeaderMark') {
                   // +1 to also hide the space after the #
                   const markTo = Math.min(child.to + 1, headingLine.to)
-                  if (!cursorOnLine && fi) {
+                  // Preview is read-only — there's no "editing this heading" state
+                  // to protect, so always prefer the fold arrow over raw # marks.
+                  if ((isPreview || !cursorOnLine) && fi) {
                     // Foldable heading, not being edited — show the fold arrow
                     // in place of the (still hidden) # marks instead of just hiding them.
                     inlines.push({
@@ -7330,6 +7459,9 @@ export function makeLivePlugin(cm, RangeSetBuilder, notebooks, library, sketchbo
           try { const r = build(upd.view); this.decorations = r.spans; this.lineDecos = r.lines }
           catch { this.decorations = Decoration.none; this.lineDecos = Decoration.none }
         }
+        if (foldChanged && onFoldsChanged) {
+          try { onFoldsChanged(getFoldedHeadingKeys(upd.view, cm)) } catch { /**/ }
+        }
       }
     },
     {
@@ -7919,7 +8051,11 @@ export function ViewModeBtn({ viewMode, setViewMode }) {
         </span>
       </button>
       {dropOpen && (
-        <div style={{ position:'absolute', top:'calc(100% + 6px)', right:0, background:'var(--surface)', border:'1px solid var(--border)', borderRadius:10, overflow:'hidden', boxShadow:'0 12px 40px rgba(0,0,0,.45)', minWidth:130, zIndex:9300, animation:'vm-drop .12s cubic-bezier(.4,0,.2,1)' }}>
+        <div style={{ position:'absolute', top:'calc(100% + 6px)', right:0,
+          background:'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+          backdropFilter:'blur(14px)', WebkitBackdropFilter:'blur(14px)',
+          border:'none', borderRadius:10, overflow:'hidden',
+          minWidth:130, zIndex:9300, animation:'vm-drop .12s cubic-bezier(.4,0,.2,1)' }}>
           {VIEW_MODE_CYCLE.map(m => (
             <button key={m} onMouseDown={e => { e.preventDefault(); setViewMode(m); setDropOpen(false) }}
               style={{ display:'flex', alignItems:'center', gap:10, padding:'9px 14px', border:'none', background:'none', width:'100%', cursor:'pointer', textAlign:'left', fontSize:13, fontFamily:'inherit', color: viewMode===m?'var(--accent)':'var(--text)', transition:'background .08s' }}>

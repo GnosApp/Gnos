@@ -8,13 +8,14 @@ import useAppStore from '@/store/useAppStore'
 import { saveCalendarEvents } from '@/lib/storage'
 import QuickAccess from '@/components/QuickAccess'
 import SegmentedControl from '@/components/SegmentedControl'
-import { AlertTriangle, AlignLeft, Calendar, CalendarArrowDown, Check, ChevronDown, ChevronLeft, Clock, MapPin, MoveRight, Navigation, Palette, Plus, RefreshCw } from 'lucide-react'
+import { AlertTriangle, AlignLeft, Calendar, CalendarArrowDown, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, MapPin, MoveRight, Navigation, Palette, Plus, RefreshCw } from 'lucide-react'
 
-// Tinted event chip — readable on every theme (no white-on-hex).
+// Event chip — filled with the event's own color (not just an accent
+// stripe), text color derived for contrast against it rather than a
+// separate border-bar tell.
 const eventChip = (c) => ({
-  background: `color-mix(in srgb, ${c} 18%, var(--surface))`,
-  color: `color-mix(in srgb, ${c} 62%, var(--text))`,
-  borderLeft: `3px solid ${c}`,
+  background: `color-mix(in srgb, ${c} 32%, var(--surface))`,
+  color: `color-mix(in srgb, ${c} 78%, var(--text))`,
 })
 
 // ── Shared helpers ────────────────────────────────────────────────────────────
@@ -167,8 +168,10 @@ function EventModal({ event, onSave, onDelete, onClose }) {
       {/* Right-side panel — absolute inside the calendar card */}
       <div style={{position:'absolute',top:0,right:0,bottom:0,width:380,maxWidth:'100%',zIndex:91,
         display:'flex',flexDirection:'column',
-        background:'var(--surface)',borderLeft:'1px solid var(--border)',
-        boxShadow:'-12px 0 36px rgba(0,0,0,0.25)',borderRadius:'0 10px 10px 0',
+        background:'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+        backdropFilter:'blur(14px)',WebkitBackdropFilter:'blur(14px)',
+        borderLeft:'none',
+        borderRadius:'14px 0 0 14px',
         animation:'evtSlideIn 0.2s cubic-bezier(0.16,1,0.3,1)'}}
         onClick={e=>e.stopPropagation()}>
         {/* Color accent bar */}
@@ -199,7 +202,7 @@ function EventModal({ event, onSave, onDelete, onClose }) {
           <div style={{height:1,background:'var(--borderSubtle)',margin:'2px 0'}}/>
           {/* All-day toggle */}
           <div style={{...rowStyle,justifyContent:'space-between'}}>
-            <span style={{fontSize:13,color:'var(--textDim)',display:'flex',alignItems:'center',gap:8}}>
+            <span style={{fontSize:13,color:'var(--text)',display:'flex',alignItems:'center',gap:8}}>
               <Clock size={15} strokeWidth={1.4} style={iconStyle} />
               All day
             </span>
@@ -328,22 +331,25 @@ function MonthYearPicker({ viewDate, onSelect, onClose }) {
   const curMonth = viewDate.getMonth()
   const curYear  = viewDate.getFullYear()
   return (
-    <div style={{position:'absolute',top:44,left:0,zIndex:50,background:'var(--surface)',border:'1px solid var(--border)',borderRadius:12,padding:14,
-      boxShadow:'0 8px 32px rgba(0,0,0,0.22)',width:260,userSelect:'none'}}
+    <div style={{position:'absolute',top:44,left:0,zIndex:50,
+      background:'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+      backdropFilter:'blur(14px)',WebkitBackdropFilter:'blur(14px)',
+      border:'none',borderRadius:12,padding:14,
+      width:260,userSelect:'none'}}
       onMouseDown={e=>e.stopPropagation()}>
       {/* Backdrop click to close */}
       <div style={{position:'fixed',inset:0,zIndex:-1}} onClick={onClose}/>
       {/* Year row */}
       <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:12}}>
         <button onClick={()=>setPickerYear(y=>y-1)}
-          style={{width:26,height:26,borderRadius:6,border:'1px solid var(--border)',background:'var(--surfaceAlt)',color:'var(--textDim)',cursor:'pointer',fontSize:15,display:'flex',alignItems:'center',justifyContent:'center',transition:'background 0.1s'}}
+          style={{width:26,height:26,borderRadius:6,border:'1px solid var(--border)',background:'var(--surfaceAlt)',color:'var(--textDim)',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',transition:'background 0.1s'}}
           onMouseEnter={e=>e.currentTarget.style.background='var(--border)'}
-          onMouseLeave={e=>e.currentTarget.style.background='var(--surfaceAlt)'}>‹</button>
+          onMouseLeave={e=>e.currentTarget.style.background='var(--surfaceAlt)'}><ChevronLeft size={14} strokeWidth={2}/></button>
         <span style={{fontSize:15,fontWeight:700,color:'var(--text)'}}>{pickerYear}</span>
         <button onClick={()=>setPickerYear(y=>y+1)}
-          style={{width:26,height:26,borderRadius:6,border:'1px solid var(--border)',background:'var(--surfaceAlt)',color:'var(--textDim)',cursor:'pointer',fontSize:15,display:'flex',alignItems:'center',justifyContent:'center',transition:'background 0.1s'}}
+          style={{width:26,height:26,borderRadius:6,border:'1px solid var(--border)',background:'var(--surfaceAlt)',color:'var(--textDim)',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',transition:'background 0.1s'}}
           onMouseEnter={e=>e.currentTarget.style.background='var(--border)'}
-          onMouseLeave={e=>e.currentTarget.style.background='var(--surfaceAlt)'}>›</button>
+          onMouseLeave={e=>e.currentTarget.style.background='var(--surfaceAlt)'}><ChevronRight size={14} strokeWidth={2}/></button>
       </div>
       {/* Month grid */}
       <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:4}}>
@@ -582,7 +588,7 @@ export function FullCalendar({ notebookEvents = {}, fullHeight = false }) {
                 </div>
                 {evts.slice(0,3).map(ev=>(
                   <div key={ev.id} onClick={e=>{e.stopPropagation();!ev.readOnly&&ev.source!=='notebook'&&setEditingEvent({event:ev,isNew:false})}}
-                    style={{fontSize:10,lineHeight:1.3,padding:'1px 4px 1px 5px',borderRadius:3,marginBottom:1,
+                    style={{fontSize:10,lineHeight:1.3,padding:'1px 5px',borderRadius:3,marginBottom:1,
                       ...eventChip(ev.color||'var(--accent)'),whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',
                       cursor:ev.source!=='notebook'?'pointer':'default',fontWeight:600}}>
                     {!ev.allDay&&ev.startTime&&<span style={{opacity:0.85}}>{ev.startTime} </span>}{ev.title}
@@ -698,7 +704,7 @@ export function FullCalendar({ notebookEvents = {}, fullHeight = false }) {
                   <div style={{padding:'2px 3px',borderBottom:'1px solid var(--borderSubtle)',minHeight:18}}>
                     {allDayEvts.slice(0,2).map(ev=>(
                       <div key={ev.id} onClick={()=>!ev.readOnly&&ev.source!=='notebook'&&setEditingEvent({event:ev,isNew:false})}
-                        style={{fontSize:10,padding:'1px 4px 1px 5px',borderRadius:3,marginBottom:1,...eventChip(ev.color||'var(--accent)'),fontWeight:600,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer'}}>
+                        style={{fontSize:10,padding:'1px 5px',borderRadius:3,marginBottom:1,...eventChip(ev.color||'var(--accent)'),fontWeight:600,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer'}}>
                         {ev.title}
                       </div>
                     ))}

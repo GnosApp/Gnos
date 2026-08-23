@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import useAppStore from '@/store/useAppStore'
 import { useIsActiveTab } from '@/lib/useIsActiveTab'
 import { loadAudioChapter, loadSingleAudioData, addReadingMinutes } from '@/lib/storage'
-import { generateCoverColor } from '@/lib/utils'
+import { generateSilkCover } from '@/lib/utils'
 import QuickAccess from '@/components/QuickAccess'
 import { Slider } from '@/components/Controls'
 import { TITLEBAR_H } from '@/App'
 import { getGlobalAudio } from '@/lib/globalAudio'
-import { CircleAlert, List, Music, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Volume2, X } from 'lucide-react'
+import { BookHeadphones, CircleAlert, Gauge, List, Moon, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Volume2 } from 'lucide-react'
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
 
@@ -39,6 +39,8 @@ export default function AudioPlayerView() {
 
   const chapIdxRef = useRef(0)
   const speedRef    = useRef(1)
+  const chapPanelRef = useRef(null)
+  const chapToggleRef = useRef(null)
   chapIdxRef.current = chapIdx
   speedRef.current   = speed
 
@@ -358,13 +360,26 @@ export default function AudioPlayerView() {
     return () => document.removeEventListener('mousedown', h)
   }, [showSettings])
 
+  // ── Close chapters panel on outside click (toggle button excluded, or its
+  // own click would immediately reopen what this just closed) ───────────────
+  useEffect(() => {
+    if (!chapOpen) return
+    const h = (e) => {
+      if (chapPanelRef.current?.contains(e.target)) return
+      if (chapToggleRef.current?.contains(e.target)) return
+      setChapOpen(false)
+    }
+    document.addEventListener('mousedown', h)
+    return () => document.removeEventListener('mousedown', h)
+  }, [chapOpen])
+
   // Native "Page Settings…" menu → toggle the audio settings panel
   useEffect(() => {
     const h = (e) => { if (e.detail?.cmd === 'settings') setShowSettings(s => !s) }
     window.addEventListener('gnos:audio-cmd', h)
     return () => window.removeEventListener('gnos:audio-cmd', h)
   }, [])
-  const [c1, c2] = generateCoverColor(book?.title || '')
+  const silkBg   = generateSilkCover(book?.title || '')
   const hasCover = !!book?.coverDataUrl
 
   const chapName = isMulti
@@ -382,6 +397,7 @@ export default function AudioPlayerView() {
       {/* ── Header replaced by title bar: chapters + settings in quick access ── */}
       <QuickAccess>
         <button
+          ref={chapToggleRef}
           className={`gnos-settings-btn${chapOpen ? ' active' : ''}`}
           title={chapOpen ? 'Hide chapters' : 'Show chapters'}
           onClick={() => setChapOpen(o => !o)}
@@ -401,12 +417,13 @@ export default function AudioPlayerView() {
         {showSettings && (
           <div style={{
             position: 'absolute', top: 34, right: 0,
-            background: 'var(--surface)', border: '1px solid var(--borderSubtle)',
+            background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+            backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+            border: 'none',
             borderRadius: 12, padding: 16, minWidth: 280,
-            boxShadow: '0 0 0 1px rgba(0,0,0,0.04), 0 12px 32px rgba(0,0,0,0.35)',
             zIndex: 10002,
           }}>
-            <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--textDim)', opacity: .65, marginBottom: 8 }}>Playback Speed</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--text)', marginBottom: 8 }}><Gauge size={10} strokeWidth={2} />Playback Speed</div>
             {/* Segmented control — one row, joined */}
             <div style={{ display: 'flex', background: 'var(--surfaceAlt)', border: '1px solid var(--borderSubtle)', borderRadius: 8, padding: 2, marginBottom: 16 }}>
               {SPEEDS.map(s => (
@@ -423,12 +440,12 @@ export default function AudioPlayerView() {
                 </button>
               ))}
             </div>
-            <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--textDim)', opacity: .65, marginBottom: 10 }}>Volume</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--text)', marginBottom: 10 }}><Volume2 size={10} strokeWidth={2} />Volume</div>
             <Slider min={0} max={1} step={0.02}
               value={volume} onChange={onVolChange}
               style={{ width: '100%', marginBottom: 18 }} />
 
-            <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--textDim)', opacity: .65, marginBottom: 8 }}>Sleep Timer</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--text)', marginBottom: 8 }}><Moon size={10} strokeWidth={2} />Sleep Timer</div>
             <div style={{ display: 'flex', background: 'var(--surfaceAlt)', border: '1px solid var(--borderSubtle)', borderRadius: 8, padding: 2 }}>
               {[15, 30, 45, 60, 90].map(m => (
                 <button key={m} onClick={() => {
@@ -465,38 +482,27 @@ export default function AudioPlayerView() {
 
         {/* ── Chapters sidebar — toggled from the quick-access strip ── */}
         {chapOpen && (
-          <aside style={{
+          <aside ref={chapPanelRef} style={{
             // Zen-sidebar language: floating rounded card inset from the right
             // edge (matches body.zen-active .sidenav-panel.pinned, mirrored)
             position: 'fixed', right: 8, top: TITLEBAR_H + 6, bottom: 8, width: 270, zIndex: 1100,
-            background: 'var(--surface)', border: '1px solid var(--borderSubtle)',
+            background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+            backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+            border: 'none',
             borderRadius: 12,
-            boxShadow: '-8px 0 32px rgba(0,0,0,0.22)',
             display: 'flex', flexDirection: 'column', overflow: 'hidden',
             animation: 'ap-slide-in 0.2s ease',
           }}>
-            {/* Integrated header row */}
+            {/* Integrated header row — no X, closes via click-away or the
+                titlebar toggle button (chapToggleRef, excluded above) */}
             <div style={{
               padding: '12px 10px 8px 14px',
               display: 'flex', alignItems: 'center', justifyContent: 'space-between',
               borderBottom: '1px solid var(--borderSubtle)', flexShrink: 0,
             }}>
-              <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--textDim)' }}>
-                Chapters
+              <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text)' }}>
+                <List size={11} strokeWidth={2} />Chapters
               </span>
-              <button
-                onClick={() => setChapOpen(false)}
-                title="Close chapters"
-                style={{
-                  width: 26, height: 26, borderRadius: 6, border: '1px solid var(--border)',
-                  background: 'transparent', color: 'var(--textDim)', cursor: 'pointer',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.12s',
-                }}
-                onMouseEnter={e => { e.currentTarget.style.background = 'var(--surfaceAlt)'; e.currentTarget.style.color = 'var(--text)' }}
-                onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--textDim)' }}
-              >
-                <X size={10} strokeWidth={1.5} />
-              </button>
             </div>
             <div className="ap-chapter-list" style={{ flex: 1, overflow: 'auto', padding: '0 6px 12px' }}>
               {isMulti ? chaps.map((c, i) => (
@@ -541,9 +547,7 @@ export default function AudioPlayerView() {
               <div style={{ fontSize: 12, color: 'var(--text)', lineHeight: 1.5 }}>
                 <strong style={{ display: 'block', marginBottom: 2 }}>Audio not available</strong>
                 <span style={{ color: 'var(--textDim)' }}>
-                  The audio file could not be loaded from storage. Audio files are too large for local storage —
-                  they are only available while the app is open in the same session they were imported.
-                  Please re-import the file to listen again.
+                  Audio files only stay available for the session they were imported in. Re-import to listen again.
                 </span>
               </div>
             </div>
@@ -553,10 +557,10 @@ export default function AudioPlayerView() {
           <div className="ap-cover-wrap">
             <div className={`ap-cover${playing ? ' playing' : ''}`}>
               {hasCover
-                ? <img src={book.coverDataUrl} alt="" style={{ width:'100%',height:'100%',objectFit:'cover',borderRadius:14 }} />
+                ? <img src={book.coverDataUrl} alt="" style={{ width:'100%',height:'100%',objectFit:'cover',borderRadius:10 }} />
                 : <div className="ap-cover-placeholder"
-                    style={{ width:'100%',height:'100%',background:`linear-gradient(135deg,${c1},${c2})`,borderRadius:14,display:'flex',alignItems:'center',justifyContent:'center' }}>
-                    <Music size={48} strokeWidth={1.5} />
+                    style={{ width:'100%',height:'100%',background:silkBg,borderRadius:10,display:'flex',alignItems:'center',justifyContent:'center' }}>
+                    <BookHeadphones size={68} strokeWidth={3.4} color="#ffffff" />
                   </div>
               }
             </div>
@@ -566,7 +570,11 @@ export default function AudioPlayerView() {
           <div className="ap-track-info">
             <div className="ap-track-title">{book.title || 'Audiobook'}</div>
             <div className="ap-track-author">{book.author || ''}</div>
-            {chapLabel && <div className="ap-track-chapter">{chapLabel}</div>}
+            {chapLabel && (
+              <button className="ap-track-chapter" onClick={() => setChapOpen(o => !o)} title="Show chapters">
+                {chapLabel}
+              </button>
+            )}
           </div>
 
           {/* Progress bar */}
@@ -592,41 +600,48 @@ export default function AudioPlayerView() {
           {/* Controls */}
           <div className="ap-controls">
             <button className="ap-ctrl-btn ap-skip" onClick={() => skipBy(-30)} title="Back 30s">
-              <RotateCcw size={22} strokeWidth={1.8}><text x="12" y="15.5" fontSize="8" fill="currentColor" stroke="none" fontFamily="sans-serif" textAnchor="middle">30</text></RotateCcw>
+              <RotateCcw size={18} strokeWidth={1.6}><text x="12" y="15.5" fontSize="7.5" fill="currentColor" stroke="none" fontFamily="sans-serif" textAnchor="middle">30</text></RotateCcw>
             </button>
             <button className="ap-ctrl-btn ap-prev" onClick={() => chapIdx > 0 && loadAndPlayChapter(chapIdx - 1, true)} title="Previous chapter">
-              <SkipBack size={22} strokeWidth={1} fill="currentColor" />
+              <SkipBack size={18} strokeWidth={1.6} fill="currentColor" />
             </button>
-            <button onClick={togglePlay}
-              style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                width: 54, height: 54, borderRadius: 13,
-                background: 'var(--surface)',
-                color: 'var(--accent)',
-                border: '1.5px solid var(--border)',
-                outline: '3px solid var(--accent)',
-                outlineOffset: '2px',
-                cursor: 'pointer', flexShrink: 0,
-                boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
-                transition: 'transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease',
-              }}
-              onMouseEnter={e => { e.currentTarget.style.background = 'var(--surfaceAlt)' }}
-              onMouseDown={e => { e.currentTarget.style.transform='scale(0.93)'; e.currentTarget.style.boxShadow='0 1px 4px rgba(0,0,0,0.15)' }}
-              onMouseUp={e => { e.currentTarget.style.transform='scale(1)'; e.currentTarget.style.boxShadow='0 2px 8px rgba(0,0,0,0.2)' }}
-              onMouseLeave={e => { e.currentTarget.style.transform='scale(1)'; e.currentTarget.style.boxShadow='0 2px 8px rgba(0,0,0,0.2)'; e.currentTarget.style.background='var(--surface)' }}
-            >
+            <button className="ap-ctrl-btn ap-play-pause" onClick={togglePlay} title={playing ? 'Pause' : 'Play'}>
               {playing
-                ? <Pause size={22} strokeWidth={1} fill="currentColor" style={{ display: 'block' }} />
-                : <Play size={22} strokeWidth={1} fill="currentColor" style={{ display: 'block', marginLeft: 2 }} />
+                ? <Pause size={26} strokeWidth={1.6} style={{ display: 'block' }} />
+                : <Play size={26} strokeWidth={1.6} style={{ display: 'block', marginLeft: 2 }} />
               }
             </button>
             <button className="ap-ctrl-btn ap-next"
               onClick={() => isMulti && chapIdx < chaps.length - 1 && loadAndPlayChapter(chapIdx + 1, true)}
               title="Next chapter">
-              <SkipForward size={22} strokeWidth={1} fill="currentColor" />
+              <SkipForward size={18} strokeWidth={1.6} fill="currentColor" />
             </button>
             <button className="ap-ctrl-btn ap-skip" onClick={() => skipBy(30)} title="Forward 30s">
-              <RotateCw size={22} strokeWidth={1.8}><text x="12" y="15.5" fontSize="8" fill="currentColor" stroke="none" fontFamily="sans-serif" textAnchor="middle">30</text></RotateCw>
+              <RotateCw size={18} strokeWidth={1.6}><text x="12" y="15.5" fontSize="7.5" fill="currentColor" stroke="none" fontFamily="sans-serif" textAnchor="middle">30</text></RotateCw>
+            </button>
+          </div>
+
+          {/* Utility row — sleep timer + speed, quick access without opening dropdown */}
+          <div className="ap-util-row">
+            <button
+              className={`ap-util-chip${window._gnosSleepTimer ? ' active' : ''}`}
+              onClick={() => setShowSettings(s => !s)}
+              title="Sleep timer"
+            >
+              <Moon size={14} strokeWidth={1.8} />
+              Sleep timer
+            </button>
+            <button
+              className={`ap-util-chip${speed !== 1 ? ' active' : ''}`}
+              onClick={() => {
+                const i = SPEEDS.indexOf(speed)
+                const next = SPEEDS[(i + 1) % SPEEDS.length]
+                speedRef.current = next; setSpeed(next)
+                if (audioRef.current) audioRef.current.playbackRate = next
+              }}
+              title="Playback speed"
+            >
+              ×{speed} Speed
             </button>
           </div>
 

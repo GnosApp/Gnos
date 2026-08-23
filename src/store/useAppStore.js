@@ -654,6 +654,14 @@ const useAppStore = create((set, get) => ({
   ollamaUrl: '',
   ollamaModel: 'llama3',
 
+  // One-shot handoff: GraphView3D.jsx's own Tags segment sets this right
+  // before navigating to the 2D graph view, so GraphView.jsx's `graphTab`
+  // seeds onto Tags instead of always resetting to 2D — "Tags opens the
+  // same panel from either view." Read once (in GraphView's own useState
+  // initializer) and cleared immediately after — never persisted, never
+  // meant to outlive that one navigation.
+  pendingGraphTab: null,
+
   // ── Mini audio player ────────────────────────────────────────────────────────
   miniAudioBook: null,
   miniAudioPlaying: false,
@@ -666,6 +674,11 @@ const useAppStore = create((set, get) => ({
   username: '',
   archivePath: '',
   onboardingComplete: false,
+  // Live Share identity — host's own color/icon (PALETTE[0]/'user' matches
+  // NoteCollabPanel.jsx's old hardcoded defaults, kept as fallback so an
+  // unset pref reads identically to pre-this-change behavior).
+  collabColor: '#3b82f6',
+  collabIcon: 'user',
   setUsername: (username) => set({ username }),
   setArchivePath: (archivePath) => set({ archivePath }),
   setOnboardingComplete: (v) => {
@@ -702,6 +715,7 @@ const useAppStore = create((set, get) => ({
         ttsEnabled = false, ttsVoice = '', ttsSpeed = 1, ttsRate = 1.0, piperVoice = '',
         ollamaUrl = '', ollamaModel = 'llama3',
         username = '', archivePath = '', onboardingComplete = false,
+        collabColor = '#3b82f6', collabIcon = 'user',
         libSubFilter = 'all',
         calendarStartHour = 7, calendarEndHour = 21, calendarWeekStart = 0,
         unifiedLibraryOrder = [], openOnCreate = true,
@@ -719,7 +733,7 @@ const useAppStore = create((set, get) => ({
             defaultViewMode, autosave, smartListContinuation, syntaxAutocomplete, nbFontSize,
             rememberPosition, defaultPlaybackSpeed,
             ttsEnabled, ttsVoice, ttsSpeed, ttsRate, piperVoice,
-            ollamaUrl, ollamaModel, username, libSubFilter,
+            ollamaUrl, ollamaModel, username, collabColor, collabIcon, libSubFilter,
             calendarStartHour, calendarEndHour, calendarWeekStart,
             unifiedLibraryOrder, openOnCreate, enabledPluginIds, activeCollectionId,
             quickNoteDir, quickNoteFanEnabled, sidebarPinned,
@@ -859,6 +873,7 @@ const useAppStore = create((set, get) => ({
       ttsEnabled: s.ttsEnabled, ttsVoice: s.ttsVoice, ttsSpeed: s.ttsSpeed, ttsRate: s.ttsRate, piperVoice: s.piperVoice,
       ollamaUrl: s.ollamaUrl, ollamaModel: s.ollamaModel,
       username: s.username, archivePath: s.archivePath, onboardingComplete: s.onboardingComplete,
+      collabColor: s.collabColor, collabIcon: s.collabIcon,
       libSubFilter: s.libSubFilter,
       calendarStartHour: s.calendarStartHour, calendarEndHour: s.calendarEndHour, calendarWeekStart: s.calendarWeekStart,
       unifiedLibraryOrder: s.unifiedLibraryOrder, openOnCreate: s.openOnCreate,

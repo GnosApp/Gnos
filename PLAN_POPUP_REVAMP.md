@@ -422,6 +422,123 @@ queue.
       whether `_openTaskCardModal` needs the same change and note it
       either way.
 
+## New lens (Aug 2026) — verbosity / icon / label-emphasis sweep
+
+User asked for a pass across every popup, independent of the
+redesign-per-component queue above: cut text to the minimum needed to
+convey information, add an icon next to info where one would help
+orientation, and make text that *declares/informs* the user (a field
+label, a picker's own name) read as white/emphasized rather than dim —
+example given: "Collections" over the collections picker. Same one-
+component-at-a-time workflow, confirm with the user each time. Track
+progress here as its own checklist so it doesn't get lost inside the
+redesign passes above.
+
+- [x] **`EditItemModal`** — DONE, logged as A136 in `UI_CHANGES.md`. Field
+      labels (Name/Author/Rating/Genre Tags/Description/Color/Cover Image)
+      were `var(--textDim)` with no icon; added a `Label` helper (icon +
+      existing uppercase style) and switched to `var(--text)` (white).
+      Labels were already single/two-word — no copy cut needed. Verified
+      live.
+- [x] **`CollectionSwitcher` picker header + `SettingsSectionLabel`** —
+      DONE, logged as A137 in `UI_CHANGES.md`. The user's literal example
+      case — "Collections" header
+      over the sidebar-footer collection picker (`SideNav.jsx:386`) — was
+      dim+low-opacity; now icon+white. Same fix applied to
+      `SettingsSectionLabel` (`SideNav.jsx:485`, every section header
+      across all 7 `UniversalSettingsModal` tabs) — dim→white, no icon
+      added (reused across ~20 sections, no single fitting icon). Verified
+      live both spots.
+- [x] **`KanbanCardModal`** — DONE, logged as A138 in `UI_CHANGES.md`.
+      Labels were already white (A115/A116), just missing icons —
+      Title/Priority/Due Date/Description/Comments each got one. Extracted
+      a shared module-level `FieldLabel` component (now used by this and
+      `EditItemModal`) after eslint's `react-hooks/static-components`
+      caught both modals defining their icon-label helper inside render —
+      a real bug (component recreated every render), not just a style
+      nit. Also trimmed both subtitle lines. Verified live (create-mode
+      screenshot; Comments label confirmed by code inspection using the
+      same already-verified `FieldLabel` call).
+- [x] **`CollectionEditModal`, `MissingSourceModal`, `ProfileModal`/
+      `ProfileContent`** — DONE, logged as A139 in `UI_CHANGES.md`. Same
+      dim-label bug in `CollectionEditModal` (Name/Icon/Color, SideNav.jsx)
+      — fixed inline, no shared helper (modal too small to warrant one).
+      `MissingSourceModal` has no labels (confirmation prose) — trimmed
+      wording instead. `ProfileContent.jsx`'s 3 section headers
+      (Recently Active/Activity/Top Books) were dim+double-opacity → white
+      + icon; left per-stat captions dim on purpose (different bucket,
+      value-vs-caption hierarchy). Also fixed a real unicode-`✓`-as-icon
+      bug found in passing in the habits-tab checkbox
+      (`LibraryView.jsx` ~1744) → `lucide-react`'s `Check`. Verified live
+      (collection edit modal); ProfileContent changes verified by code
+      inspection using the same already-proven pattern.
+- [x] **`Calendar.jsx` — `MonthYearPicker` + `EventModal`** — DONE, logged
+      as A140. Real unicode-arrow bug (`‹`/`›`) in the year stepper, missed
+      by Pass 5 — fixed to lucide chevrons. `EventModal` was already
+      exemplary for this lens (icon-leads-field, no separate text label
+      needed) except "All day" toggle text was dim — fixed. Verified live.
+- [x] **`AudioPlayerView.jsx` fixed side panel** — DONE, logged as A141.
+      Chapters panel header + all 3 playback-settings dropdown section
+      headers (Speed/Volume/Sleep Timer) were dim, 3 of them double-dimmed
+      (opacity stacked on top of textDim). All fixed to white+icon. Also
+      trimmed the audio-missing error banner from 3 sentences to 2.
+      Verified by code inspection (no audiobook in the browser-preview
+      sample library to click through) — flag for a `tauri:dev` spot-check.
+- [x] **`SketchbookView.jsx` settings popups** — DONE, logged as A142.
+      Mobile "Rename" label + desktop "Canvas Background" header, same
+      dim pattern, fixed. Verified by code inspection (desktop panel opens
+      via native ⌘⌥, menu, unreachable in browser preview).
+- [x] **`TabLayoutModal` (`App.jsx:176`)** — DONE, logged as A143. "Open
+      Tabs"/"Split View" section headers were dim, fixed (first got
+      `List` icon). Verified by code inspection — no reachable trigger
+      found in the browser-preview session for this one.
+- [x] **`OnboardingView.jsx`** — checked, nothing to fix. No dim-text
+      pattern anywhere in the file (different, self-contained design
+      language for the first-run screen) and no unicode-glyph-as-icon
+      instances either.
+- [x] **App-wide dim-header sweep** — DONE, logged as A144. Ran a
+      full-repo grep for the `uppercase` + `textDim` header signature
+      instead of continuing file-by-file — closed out every remaining hit
+      across `LibraryView.jsx` (SearchDropdown ×5, Sub-collections),
+      `SideNav.jsx` (a 2nd edit modal, `SideEditModal`, missed earlier),
+      `GraphView.jsx`/`GraphView3D.jsx` (node-detail panel headers),
+      `NotebookView.jsx` (slash-menu title, History panel, Backlinks &
+      Tags panel), `ReaderView.jsx` (search/highlights group labels,
+      word-lookup popup), `ProfileContent.jsx`, `NoteCollabPanel.jsx`,
+      `GuestApp.jsx`, `FlashcardView.jsx`. Also caught 4 more unicode-
+      glyph-as-icon bugs along the way (`▶`/`■`/`✕`/`▲`/`▼`).
+      **This closes out the verbosity/icon/emphasis lens as a full pass**
+      — every popup/panel/dropdown file in the repo has now been checked
+      against it, not just the ones named in the redesign-pass audit list
+      above. Remaining open items below are pre-existing gaps from the
+      original redesign project, not new findings from this lens.
+- [x] **`CollectionSwitcher` follow-up** — DONE, logged as A145/A146. User
+      screenshotted the picker as too transparent (light theme, cards
+      bleeding through) — dropped the backdrop-blur, solid
+      `var(--surfaceAlt)` + border + shadow. Removed the "Collections"
+      header text per the user's request in the same message. Added a
+      right-click context menu per row (Edit Collection…/Delete, reusing
+      `ContextMenu` + `CollectionEditModal`) — the popup was click-to-
+      switch only before, no way to manage a collection from it.
+      **Real bug found and fixed in the same pass**: book/audiobook
+      import (file picker + native "Open File…") never checked
+      `activeCollectionId` at all, unlike the inline-create paths
+      (notebook/sketchbook/deck) which already did — files imported while
+      inside a collection landed in the general library instead of that
+      collection. Fixed all 3 import call sites; the `open-file` listener
+      specifically needed `useAppStore.getState()` instead of a closed-
+      over prop since its effect only registers once. Verified live
+      (notebook path confirmed end-to-end via store + sidebar; import
+      paths verified by code inspection, native file dialogs aren't
+      drivable in the browser-preview sandbox). Separately: A145 fixed a
+      side-tab finding on `Calendar.jsx`'s event chips (flagged by the
+      post-edit hook, unrelated component) — see UI_CHANGES.md.
+- [ ] Everything else on the audit lists above — re-check each one
+      specifically through this lens (verbose copy, missing icon on an
+      informational label, dim text on something that's telling the user
+      what they're looking at) even if it already passed a redesign pass
+      for other reasons.
+
 ## Log
 
 Update this section (or `UI_CHANGES.md` with a new letter entry) each time a

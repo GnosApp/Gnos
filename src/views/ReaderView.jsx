@@ -30,7 +30,6 @@ function SettingsPanel({ prefs, onPrefChange, onRebuild, onClose, piperVoices = 
     <div className="settings-panel" style={{ display: 'block' }} onClick={e => e.stopPropagation()}>
       <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:14,paddingBottom:12,borderBottom:'1px solid var(--borderSubtle)'}}>
         <span style={{fontSize:13,fontWeight:700,color:'var(--text)'}}>Reader Settings</span>
-        <button className="settings-panel-close" onClick={onClose} title="Close" style={{width:24,height:24,borderRadius:6,border:'1px solid var(--border)',background:'var(--surfaceAlt)',color:'var(--textDim)',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',transition:'background 0.1s,color 0.1s,border-color 0.1s'}} onMouseEnter={e=>{e.currentTarget.style.background='rgba(248,81,73,0.12)';e.currentTarget.style.color='#f85149';e.currentTarget.style.borderColor='rgba(248,81,73,0.4)'}} onMouseLeave={e=>{e.currentTarget.style.background='var(--surfaceAlt)';e.currentTarget.style.color='var(--textDim)';e.currentTarget.style.borderColor='var(--border)'}}><X size={9} strokeWidth={1.5} /></button>
       </div>
       <div className="section-label">DISPLAY</div>
       <div className="reader-slider-row">
@@ -208,11 +207,6 @@ function ReviewPanel({ highlights, bookmarks, chapters, onJump, onLocate, onClos
               {isBookmarked ? 'Bookmarked' : 'Bookmark page'}
             </button>
           )}
-          <button onClick={onClose} title="Close" style={{ width: 24, height: 24, borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surfaceAlt)', color: 'var(--textDim)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-            onMouseEnter={e => { e.currentTarget.style.background = 'rgba(248,81,73,0.12)'; e.currentTarget.style.color = '#f85149' }}
-            onMouseLeave={e => { e.currentTarget.style.background = 'var(--surfaceAlt)'; e.currentTarget.style.color = 'var(--textDim)' }}>
-            <X size={9} strokeWidth={1.5} />
-          </button>
         </div>
       </div>
 
@@ -247,7 +241,7 @@ function ReviewPanel({ highlights, bookmarks, chapters, onJump, onLocate, onClos
                   transition: 'border-color 0.1s' }}
                 onMouseEnter={e => e.currentTarget.style.borderColor = 'var(--accent)'}
                 onMouseLeave={e => e.currentTarget.style.borderColor = 'transparent'}>
-                <div style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--textDim)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>
+                <div style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>
                   {chapters[r.chIdx]?.title || `Chapter ${r.chIdx}`}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text)', lineHeight: 1.45 }}>
@@ -267,7 +261,7 @@ function ReviewPanel({ highlights, bookmarks, chapters, onJump, onLocate, onClos
           )}
           {sortedChapterIdxs.map(chIdx => (
             <div key={chIdx} style={{ marginBottom: 16 }}>
-              <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--textDim)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>
+              <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>
                 {chapters[chIdx]?.title || `Chapter ${chIdx}`}
               </div>
               {grouped[chIdx].map(hl => (
@@ -1891,9 +1885,10 @@ export default function ReaderView() {
         /* ── Word context menu — horizontal pill ─────────────────────────── */
         .word-menu {
           position: fixed; z-index: 9999;
-          background: var(--surface); border: 1px solid var(--border);
+          background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+          backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+          border: 1px solid var(--border);
           border-radius: 12px; padding: 4px 6px;
-          box-shadow: 0 8px 32px rgba(0,0,0,0.45);
           display: flex; align-items: center; gap: 2px;
           animation: word-menu-in 0.12s ease;
           transform: translateX(-50%);
@@ -1917,9 +1912,10 @@ export default function ReaderView() {
         /* ── Definition / Translate popup ────────────────────────────────── */
         .def-popup {
           position: fixed; z-index: 10000;
-          background: var(--surface); border: 1px solid var(--border);
+          background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+          backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+          border: 1px solid var(--border);
           border-radius: 12px; padding: 14px 16px;
-          box-shadow: 0 12px 48px rgba(0,0,0,0.5);
           max-width: 380px; min-width: 260px;
           animation: word-menu-in 0.12s ease;
           transform: translateX(-50%);
@@ -1947,10 +1943,10 @@ export default function ReaderView() {
         /* ── TTS Player bar — Gnos style ──────────────────────────────────── */
         .tts-bar {
           position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
-          background: var(--surface);
+          background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+          backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
           border: 1px solid var(--border);
           border-radius: 12px; padding: 10px 12px 12px;
-          box-shadow: 0 8px 32px rgba(0,0,0,0.45);
           display: flex; flex-direction: column; gap: 8px;
           width: 440px; max-width: calc(100vw - 24px);
           z-index: 8500;
@@ -2056,10 +2052,11 @@ export default function ReaderView() {
         /* ── Toast ────────────────────────────────────────────────────────── */
         .reader-toast {
           position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%);
-          background: var(--surface); border: 1px solid var(--border);
+          background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+          backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+          border: 1px solid var(--border);
           color: var(--text); font-size: 12px; font-weight: 600;
           padding: 7px 16px; border-radius: 8px;
-          box-shadow: 0 4px 16px rgba(0,0,0,0.3);
           z-index: 9999; pointer-events: none;
           animation: word-menu-in 0.12s ease;
         }
@@ -2288,10 +2285,10 @@ export default function ReaderView() {
           left: '50%', transform: 'translateX(-50%)',
           zIndex: 9003,
           width: isMobile ? '88vw' : 'min(560px, 80vw)',
-          background: 'var(--surface)',
-          border: '1px solid var(--border)',
+          background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+          backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+          border: 'none',
           borderRadius: 12,
-          boxShadow: '0 4px 24px rgba(0,0,0,0.32)',
           overflow: 'hidden',
         }}>
           <div style={{ display: 'flex', alignItems: 'stretch' }}>
@@ -2565,8 +2562,6 @@ export default function ReaderView() {
       {/* ── Definition / Translate popup ── */}
       {defPopup && (
         <div ref={defPopupRef} className="def-popup" style={{ top: defPopup.y + 8, left: defPopup.x }} onClick={e => e.stopPropagation()}>
-          <button className="def-popup-close" onClick={() => setDefPopup(null)}>×</button>
-
           {/* Header row — word + mode badge */}
           <div style={{ display:'flex', alignItems:'baseline', gap:8, marginBottom:4, flexWrap:'wrap' }}>
             <div className="def-popup-word" style={{ marginBottom:0 }}>
@@ -2652,7 +2647,7 @@ export default function ReaderView() {
                   {/* Target-language definition (if fetched) */}
                   {defPopup.mode === 'translate' && defPopup.targetDefinition && (
                     <div style={{ marginTop:8, paddingTop:6, borderTop:'1px solid var(--borderSubtle)' }}>
-                      <div style={{ fontSize:10, fontWeight:600, color:'var(--textDim)', textTransform:'uppercase', letterSpacing:'0.06em', marginBottom:4 }}>
+                      <div style={{ fontSize:10, fontWeight:600, color:'var(--text)', textTransform:'uppercase', letterSpacing:'0.06em', marginBottom:4 }}>
                         Definition in {LIBRE_LANGS.find(l=>l.code===defPopup.targetLang)?.name || defPopup.targetLang}
                       </div>
                       <div style={{ fontSize:12, color:'var(--textDim)', lineHeight:1.5 }}>

@@ -56,22 +56,19 @@ export default function UpdateChecker() {
   return (
     <div style={{
       position: 'fixed', bottom: 20, right: 20, zIndex: 99999,
-      background: 'var(--surface)', border: '1px solid var(--border)',
+      background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+      backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+      border: 'none',
       borderRadius: 12, padding: '16px 18px', width: 300,
-      boxShadow: '0 8px 32px rgba(0,0,0,0.35)',
       display: 'flex', flexDirection: 'column', gap: 10,
     }}>
-      {/* Header */}
+      {/* Header — dismiss lives in the Later/Dismiss button below, not a
+          redundant X (this is a corner notification, not an anchored
+          dropdown, so click-away-to-dismiss would be surprising here). */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)' }}>
           Update available
         </span>
-        {phase === 'idle' && (
-          <button
-            onClick={dismiss}
-            style={{ background: 'none', border: 'none', color: 'var(--textDim)', cursor: 'pointer', fontSize: 18, lineHeight: 1, padding: 0 }}
-          >×</button>
-        )}
       </div>
 
       {/* Version */}

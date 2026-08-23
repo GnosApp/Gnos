@@ -22,7 +22,7 @@ import { loadSketchbookContent, saveSketchbookContent } from '@/lib/storage'
 import QuickAccess, { useTitlebarMeta } from '@/components/QuickAccess'
 import { useIsMobile } from '@/lib/useIsMobile'
 import { paintSurfaceBackground, hexLuminance } from '@/lib/canvasSurface'
-import { AlignJustify, FilePlus2, Grid2x2, Grip, LoaderCircle, Lock, LockOpen, Share, Square } from 'lucide-react'
+import { AlignJustify, FilePlus2, Grid2x2, Grip, LoaderCircle, Lock, LockOpen, Share, Square, Type } from 'lucide-react'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Per-theme Excalidraw configuration
@@ -170,10 +170,10 @@ function buildExcalidrawStyles(isDark = false) {
   .excalidraw-wrapper .excalidraw .stats,
   .excalidraw-wrapper .excalidraw .Dialog,
   .excalidraw-wrapper .excalidraw .Dialog__content {
-    background: var(--surface) !important;
+    background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent) !important;
+    backdrop-filter: blur(14px) !important; -webkit-backdrop-filter: blur(14px) !important;
     border: 1px solid var(--border) !important;
     color: var(--text) !important;
-    box-shadow: 0 8px 32px rgba(0,0,0,0.45) !important;
   }
   /* Menu / list items */
   .excalidraw-wrapper .excalidraw .context-menu-option,
@@ -1057,7 +1057,7 @@ export default function SketchbookView() {
           <div className="mobile-sb-settings-panel">
             <div style={{ fontWeight:700, fontSize:13, color:'var(--text)', marginBottom:12 }}>Sketchbook Settings</div>
             <div style={{ marginBottom:10 }}>
-              <div style={{ fontSize:11, color:'var(--textDim)', marginBottom:4 }}>Rename</div>
+              <div style={{ display:'flex', alignItems:'center', gap:5, fontSize:11, color:'var(--text)', marginBottom:4 }}><Type size={11} strokeWidth={2} />Rename</div>
               <input
                 autoFocus
                 defaultValue={sketchbook.title}
@@ -1178,11 +1178,12 @@ export default function SketchbookView() {
                 <div style={{ position:'fixed', inset:0, zIndex:9099 }} onClick={() => setSbSettingsOpen(false)} />
                 <div ref={settingsBtnRef} style={{
                   position:'fixed', top:44, right:12, zIndex:9100,
-                  background:'var(--surface)', border:'1px solid var(--borderSubtle)',
+                  background:'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+                  backdropFilter:'blur(14px)', WebkitBackdropFilter:'blur(14px)',
+                  border:'none',
                   borderRadius:8, padding:'12px 16px', minWidth:200,
-                  boxShadow:'0 0 0 1px rgba(0,0,0,0.04), 0 12px 32px rgba(0,0,0,0.3)',
                 }}>
-                  <div style={{ fontSize:11, fontWeight:600, color:'var(--textDim)', letterSpacing:'0.05em', textTransform:'uppercase', marginBottom:10 }}>Canvas Background</div>
+                  <div style={{ fontSize:11, fontWeight:600, color:'var(--text)', letterSpacing:'0.05em', textTransform:'uppercase', marginBottom:10 }}>Canvas Background</div>
                   {[
                     { value:'dots',  label:'Dot Grid',
                       icon: <Grip size={18} strokeWidth={1.8} /> },
@@ -1227,9 +1228,10 @@ export default function SketchbookView() {
       {pdfImporting && (
         <div style={{
           position:'absolute', bottom:24, left:'50%', transform:'translateX(-50%)',
-          background:'var(--surface)', border:'1px solid var(--border)',
+          background:'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+          backdropFilter:'blur(14px)', WebkitBackdropFilter:'blur(14px)',
+          border:'none',
           borderRadius:10, padding:'10px 18px',
-          boxShadow:'0 8px 32px rgba(0,0,0,0.4)',
           display:'flex', alignItems:'center', gap:10,
           fontSize:13, color:'var(--text)',
           zIndex:1000, whiteSpace:'nowrap',

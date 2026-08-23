@@ -46,12 +46,13 @@ import {
   makeLinkCommands, makeInlineCmdPlugin, _inlineCmdSelectedIdx,
   INLINE_COLORS, INLINE_FONTS, INLINE_SPACINGS, INLINE_SIZES, INLINE_ALIGNS, INLINE_COLUMNS,
   _getOptionCount, makeInlineCmdCloseHandler, makeLivePlugin,
+  buildInitialFoldEffects,
   makeCheckboxHandler, makeStatusHandler, makeHeadingFoldHandler, makeLinkHandler,
   makeWikiHandler, makeTodoHandler, makeTaskHandler, makeMathClickHandler,
   makeSourcePlugin, MODE_META, ViewModeBtn,
 } from '@/lib/notebookEditor'
 import { listen } from '@tauri-apps/api/event'
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Eye, FileText, Image, Link2, NotebookText, Pencil, Search, Share, TriangleAlert, Users, X } from 'lucide-react'
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Clock, Eye, FileText, Image, Link2, NotebookText, Pencil, Search, Share, TriangleAlert, Users, X } from 'lucide-react'
 
 // Lazy: only imports yjs/y-webrtc/y-codemirror.next (real weight) the moment
 // a user actually starts a Live Share — see NoteCollabPanel.jsx's own header
@@ -200,7 +201,11 @@ function NbShareMenu({ noteTitle, notebookTitle, contentRef, previewHtml, sharin
         {SHARE_ICON}
       </button>
       {open && (
-        <div style={{ position:'absolute', top:'calc(100% + 6px)', right:0, background:'var(--surface)', border:'1px solid var(--border)', borderRadius:10, overflow:'hidden', boxShadow:'0 12px 40px rgba(0,0,0,.45)', minWidth:160, zIndex:9300 }}>
+        <div style={{ position:'absolute', top:'calc(100% + 6px)', right:0,
+          background:'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+          backdropFilter:'blur(14px)', WebkitBackdropFilter:'blur(14px)',
+          border:'none', borderRadius:10, overflow:'hidden',
+          minWidth:160, zIndex:9300 }}>
           {[
             sharing
               ? { label: `Live Share panel${guestCount ? ` (${guestCount} connected)` : ''}`, action: () => { setOpen(false); onOpenLiveShare?.() }, icon: <Users size={12} strokeWidth={1.6} /> }
@@ -317,6 +322,7 @@ export default function NotebookView() {
   const titleRef         = useRef('')
   const lastSavedTextRef = useRef(null)
   const contentStateTimer = useRef(null)
+  const foldSaveTimer     = useRef(null)
   const findRef    = useRef(null)
   const previewRef = useRef(null)
   const hitsRef    = useRef([])
@@ -386,7 +392,16 @@ export default function NotebookView() {
     [content, notebooks, library, sketchbooks, flashcardDecks]
   )
 
-  // Hydrate MathQuill after preview renders
+  // Hydrate MathQuill after preview renders. NOTE: `previewRef` is never
+  // attached to any element in this file's JSX (checked — no `ref={previewRef}`
+  // anywhere) — `previewHtml` here only ever feeds NbShareMenu's export/PDF
+  // path, not an interactive on-screen view. The host's own "Preview" VIEW
+  // MODE is a different thing entirely: a read-only CM6 instance (see
+  // `isPreview`/`nb-preview` below), which already has real native fold
+  // arrows via CM6's own fold state — no gap to fill here. This effect (and
+  // its Math/Diagram siblings, pre-existing) is dead code on the host today;
+  // left as-is rather than touched, since removing dead code that predates
+  // this change is out of scope here.
   useEffect(() => {
     if (viewMode !== 'preview' || !previewRef.current) return
     hydrateMathNodes(previewRef.current)
@@ -751,16 +766,38 @@ export default function NotebookView() {
         // editor's SINGLE autocompletion(); the slash menu rides in as a source.
         ...safeExt('math-calc', () => makeMathCalcPlugin(cm, viewMode === 'live' ? [makeSlashSource()] : [])),
         // Live decorations (widgets, hiding syntax) — shared between live + preview
-        ...(isLive ? safeExt('live-decorations', () => makeLivePlugin(cm, RangeSetBuilder, notebooks, library, sketchbooks, flashcardDecks, notebookDirRef.current, viewMode === 'preview', null, true, questionStoreApi)) : []),
-        // Heading fold state field — live mode only (arrow widgets only render there).
-        // Empty placeholderDOM: the collapsed section's height simply drops to zero;
-        // no "···" marker needed since the fold arrow itself shows the collapsed state.
-        ...(viewMode === 'live' ? safeExt('code-folding', () => cm.language.codeFolding({ placeholderDOM: () => document.createElement('span') })) : []),
-        // Interaction handlers — live mode only (preview is read-only)
+        ...(isLive ? safeExt('live-decorations', () => makeLivePlugin(cm, RangeSetBuilder, notebooks, library, sketchbooks, flashcardDecks, notebookDirRef.current, viewMode === 'preview', null, true, questionStoreApi,
+          // Debounced persist — remembers which sections are folded so
+          // reopening this note restores them instead of starting fully
+          // expanded every time.
+          (keys) => {
+            if (dead || !notebook?.id) return
+            clearTimeout(foldSaveTimer.current)
+            foldSaveTimer.current = setTimeout(() => {
+              if (dead) return
+              updateNotebook(notebook.id, { foldedHeadings: keys })
+              useAppStore.getState().persistNotebooks?.()
+            }, 400)
+          }
+        )) : []),
+        // Heading fold state field — both live and preview (folding is a
+        // view-state toggle, not an edit, so it belongs in read-only
+        // preview too — only the OTHER interaction handlers below are
+        // genuinely edit-only). Empty placeholderDOM: the collapsed
+        // section's height simply drops to zero; no "···" marker needed
+        // since the fold arrow itself shows the collapsed state.
+        ...(isLive ? safeExt('code-folding', () => cm.language.codeFolding({ placeholderDOM: () => document.createElement('span') })) : []),
+        // Fold-arrow click handler — live and preview. Toggling a fold
+        // doesn't mutate the document (editable:false doesn't block a
+        // dispatched effect, only user typing), so this is safe to keep
+        // active in read-only preview.
+        ...(isLive ? safeExt('heading-fold-handler', () => makeHeadingFoldHandler(cm)) : []),
+        // Interaction handlers — live mode only (preview is read-only, and
+        // these all mutate the document: checkbox/status/task toggles,
+        // wiki/math/link navigation opening a new view, etc.)
         ...(viewMode === 'live' ? safeExt('interaction-handlers', () => [
           makeCheckboxHandler(cm),
           makeStatusHandler(cm),
-          makeHeadingFoldHandler(cm),
           makeWikiHandler(cm, wikiNavRef),
           makeMathClickHandler(cm),
           makeTodoHandler(cm),
@@ -959,11 +996,20 @@ export default function NotebookView() {
       }
       cmRef.current = view
       if (!isPreview) view.focus()
+
+      // Restore whichever sections were folded last time this note was open.
+      if (isLive && notebook?.foldedHeadings?.length) {
+        try {
+          const effects = buildInitialFoldEffects(view, cm, notebook.foldedHeadings)
+          if (effects.length) view.dispatch({ effects })
+        } catch { /* best-effort — worst case the note just opens fully expanded */ }
+      }
     })
 
     return () => {
       dead = true
       clearTimeout(contentStateTimer.current)
+      clearTimeout(foldSaveTimer.current)
       if (cmRef.current) { cmRef.current.destroy(); cmRef.current = null }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1534,6 +1580,9 @@ export default function NotebookView() {
     .nb-preview .cm-content { caret-color: transparent; user-select: none; -webkit-user-select: none; pointer-events: none; cursor: default; }
     .nb-preview .cm-cursor, .nb-preview .cm-cursor-primary { display: none !important; }
     .nb-preview .cm-selectionBackground { display: none !important; }
+    /* Fold arrows stay clickable in preview — folding is a view toggle, not
+       an edit, so it's exempt from the blanket pointer-events:none above. */
+    .nb-preview .cm-fold-arrow { pointer-events: auto; cursor: pointer; }
 
     /* ── Source mode — same visual classes as live, no hiding ── */
     .nb-source .cm-lv-h1 { font-size: var(--nb-h1); font-weight: 600; line-height: 1.25; font-family: 'Stack Sans Text', 'Switzer', 'Satoshi', sans-serif; color: var(--nb-h1-color); padding-top: 0.4em; padding-bottom: 0.1em; letter-spacing: -0.3px; }
@@ -3559,10 +3608,10 @@ export default function NotebookView() {
               left: Math.min(wikiDrop.coords.left, window.innerWidth - 370),
               top: Math.min(wikiDrop.coords.top, window.innerHeight - 340),
               zIndex: 9999,
-              background: 'var(--surface)',
-              border: '1px solid var(--border)',
+              background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+              backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+              border: 'none',
               borderRadius: 12,
-              boxShadow: '0 16px 48px rgba(0,0,0,0.55)',
               padding: 6,
               minWidth: 260,
               maxWidth: 360,
@@ -3659,17 +3708,17 @@ export default function NotebookView() {
                 left: Math.min(coords.left, window.innerWidth - 380),
                 top: Math.min(coords.top, window.innerHeight - 380),
                 zIndex: 9999,
-                background: 'var(--surface)',
-                border: '1px solid var(--border)',
+                background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+                backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+                border: 'none',
                 borderRadius: 12,
-                boxShadow: '0 16px 48px rgba(0,0,0,0.55)',
                 padding: 6,
                 minWidth: type === 'color' ? 280 : 240,
                 maxWidth: 380,
                 maxHeight: 360,
                 overflow: 'auto',
               }}>
-                <div style={{ padding: '4px 10px 6px', fontSize: 11, color: 'var(--textDim)', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', opacity: 0.7 }}>
+                <div style={{ padding: '4px 10px 6px', fontSize: 11, color: 'var(--text)', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase' }}>
                   {TITLES[type]}
                 </div>
                 {filtered.length === 0 ? (
@@ -3804,7 +3853,7 @@ export default function NotebookView() {
           style={{
             position: 'absolute', bottom: 14, right: 14, zIndex: 1080,
             width: 30, height: 30, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            borderRadius: '50%', background: 'var(--surface)', border: '1px solid var(--borderSubtle)',
+            borderRadius: 7, background: 'var(--surface)', border: '1px solid var(--borderSubtle)',
             boxShadow: '0 4px 16px rgba(0,0,0,.25)', color: 'var(--text)', cursor: 'pointer', padding: 0,
           }}
         >
@@ -3823,8 +3872,10 @@ export default function NotebookView() {
       {showMobileViewMenu && (
         <div style={{ position:'fixed', bottom:'calc(max(12px,env(safe-area-inset-bottom,0px)+6px)+45px+8px)',
           left:'50%', transform:'translateX(-50%)',
-          background:'var(--surface)', border:'1px solid var(--border)', borderRadius:12,
-          boxShadow:'0 4px 24px rgba(0,0,0,0.35)', zIndex:9200, overflow:'hidden',
+          background:'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+          backdropFilter:'blur(14px)', WebkitBackdropFilter:'blur(14px)',
+          border:'none', borderRadius:12,
+          zIndex:9200, overflow:'hidden',
           display:'flex', flexDirection:'column' }}>
           {['live','source','preview'].map(m => (
             <button key={m} onClick={() => { switchMode(m); setShowMobileViewMenu(false) }}
@@ -4035,8 +4086,10 @@ function NotebookHistoryPanel({ notebook, currentText, onRestore, onClose }) {
         // Same language as the audiobook chapters pop-in: a floating rounded
         // card tucked under the title bar, not a full-bleed panel.
         position: 'fixed', right: 8, top: NB_TITLEBAR_H + 6, bottom: 8, width: 340, maxWidth: '92vw', zIndex: 1100,
-        background: 'var(--surface)', border: '1px solid var(--borderSubtle)',
-        borderRadius: 12, boxShadow: '-8px 0 32px rgba(0,0,0,0.22)',
+        background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+        backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+        border: 'none',
+        borderRadius: 12,
         display: 'flex', flexDirection: 'column', overflow: 'hidden',
         animation: 'nbh-in .18s cubic-bezier(.16,1,.3,1)',
       }}>
@@ -4060,18 +4113,9 @@ function NotebookHistoryPanel({ notebook, currentText, onRestore, onClose }) {
           padding: '11px 12px 4px 14px', display: 'flex', alignItems: 'center',
           justifyContent: 'space-between', flexShrink: 0,
         }}>
-          <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--textDim)' }}>
-            History
+          <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 700, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--text)' }}>
+            <Clock size={11} strokeWidth={2} />History
           </span>
-          <button onClick={onClose} title="Close (Esc)" style={{
-            width: 20, height: 20, padding: 0, border: 'none', background: 'none',
-            color: 'var(--textDim)', cursor: 'pointer', display: 'flex',
-            alignItems: 'center', justifyContent: 'center', transition: 'color .12s',
-          }}
-            onMouseEnter={e => { e.currentTarget.style.color = '#f85149' }}
-            onMouseLeave={e => { e.currentTarget.style.color = 'var(--textDim)' }}>
-            <X size={13} strokeWidth={2.2} />
-          </button>
         </div>
 
         <div className="nbh-scroll" style={{ overflowY: 'auto', flex: 1, minHeight: 0, paddingBottom: 8 }}>
@@ -4185,6 +4229,19 @@ function NotebookBacklinksPanel({ notebook, notebooks, onClose }) {
   const [tagSearch, setTagSearch] = useState('')
   const [tagResults, setTagResults] = useState(null) // null = idle, [] = no matches
   const title = notebook?.title || ''
+
+  // Side pop-out, not a modal — click-away or Esc closes it, no X.
+  const panelRef = useRef(null)
+  useEffect(() => {
+    const h = e => { if (!panelRef.current?.contains(e.target)) onClose?.() }
+    document.addEventListener('mousedown', h)
+    const onKey = e => { if (e.key === 'Escape') onClose?.() }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', h)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [onClose])
 
   useEffect(() => {
     if (backlinks !== null) return
@@ -4358,12 +4415,17 @@ function NotebookBacklinksPanel({ notebook, notebooks, onClose }) {
   }
 
   return (
-    <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,.55)', zIndex:10000, display:'flex', alignItems:'center', justifyContent:'center' }} onClick={onClose}>
-      <div style={{ background:'var(--surface)', border:'1px solid var(--border)', borderRadius:14, width:620, maxWidth:'94vw', maxHeight:'80vh', display:'flex', flexDirection:'column', boxShadow:'0 20px 60px rgba(0,0,0,.55)' }} onClick={e=>e.stopPropagation()}>
+    <div ref={panelRef} style={{
+      position:'absolute', top:0, right:0, bottom:0, width:380, maxWidth:'92vw',
+      background:'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+      backdropFilter:'blur(14px)', WebkitBackdropFilter:'blur(14px)',
+      border:'none', borderRight:'none',
+      borderRadius:'14px 0 0 14px',
+      display:'flex', flexDirection:'column', zIndex:20,
+    }}>
         {/* Header — markdown syntax reference moved to Settings → Notebook */}
-        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'14px 20px', flexShrink:0 }}>
+        <div style={{ display:'flex', alignItems:'center', padding:'14px 20px', flexShrink:0 }}>
           <span style={{ fontSize:13, fontWeight:700, color:'var(--text)' }}>Backlinks & Tags</span>
-          <button onClick={onClose} title="Close" style={{width:24,height:24,borderRadius:6,border:'1px solid var(--border)',background:'var(--surfaceAlt)',color:'var(--textDim)',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',transition:'background 0.1s,color 0.1s,border-color 0.1s'}} onMouseEnter={e=>{e.currentTarget.style.background='rgba(248,81,73,0.12)';e.currentTarget.style.color='#f85149';e.currentTarget.style.borderColor='rgba(248,81,73,0.4)'}} onMouseLeave={e=>{e.currentTarget.style.background='var(--surfaceAlt)';e.currentTarget.style.color='var(--textDim)';e.currentTarget.style.borderColor='var(--border)'}}><X size={9} strokeWidth={1.5} /></button>
         </div>
         <div style={{ borderTop:'1px solid var(--border)', marginTop:0 }} />
 
@@ -4371,7 +4433,7 @@ function NotebookBacklinksPanel({ notebook, notebooks, onClose }) {
 
             {/* ── Tag search ─────────────────────────────────────────── */}
             <div>
-              <div style={{ fontSize:10, fontWeight:700, letterSpacing:'.08em', textTransform:'uppercase', color:'var(--textDim)', opacity:.6, marginBottom:8 }}>Search by Tag</div>
+              <div style={{ fontSize:10, fontWeight:700, letterSpacing:'.08em', textTransform:'uppercase', color:'var(--text)', marginBottom:8 }}>Search by Tag</div>
               <div style={{ display:'flex', alignItems:'center', gap:6, background:'var(--surfaceAlt)', border:'1px solid var(--border)', borderRadius:7, padding:'5px 10px', marginBottom:8 }}>
                 <Search size={12} strokeWidth={1.5} style={{ opacity: .5, flexShrink: 0 }} />
                 <input
@@ -4380,7 +4442,7 @@ function NotebookBacklinksPanel({ notebook, notebooks, onClose }) {
                   placeholder="::tagname or ::today"
                   style={{ flex:1, background:'none', border:'none', outline:'none', fontSize:12, color:'var(--text)', fontFamily:'inherit' }}
                 />
-                {tagSearch && <button onClick={() => setTagSearch('')} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--textDim)', padding:0, lineHeight:1 }}>✕</button>}
+                {tagSearch && <button onClick={() => setTagSearch('')} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--textDim)', padding:0, lineHeight:1, display:'flex' }}><X size={12} strokeWidth={2} /></button>}
               </div>
               {(() => {
                 const raw = tagSearch.replace(/^::/, '').trim().toLowerCase()
@@ -4417,7 +4479,7 @@ function NotebookBacklinksPanel({ notebook, notebooks, onClose }) {
             {/* ── Connections ─────────────────────────────────────────── */}
             <div>
               <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:8 }}>
-                <div style={{ fontSize:10, fontWeight:700, letterSpacing:'.08em', textTransform:'uppercase', color:'var(--textDim)', opacity:.6 }}>Connections</div>
+                <div style={{ fontSize:10, fontWeight:700, letterSpacing:'.08em', textTransform:'uppercase', color:'var(--text)' }}>Connections</div>
                 <div style={{ display:'flex', gap:4 }}>
                   {[['list','List'],['graph','Graph']].map(([v,lbl]) => (
                     <button key={v} onClick={() => setBlView(v)} style={{
@@ -4477,6 +4539,5 @@ function NotebookBacklinksPanel({ notebook, notebooks, onClose }) {
             </div>
           </div>
       </div>
-    </div>
   )
 }

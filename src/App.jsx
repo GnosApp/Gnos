@@ -24,7 +24,7 @@ import SideNav                                    from '@/components/SideNav'
 import { UniversalSettingsModal } from '@/components/SideNav'
 import GraphView       from '@/views/GraphView'
 import CalendarView    from '@/views/CalendarView'
-import { ArrowLeft, ArrowLeftRight, BookOpen, Calendar, CalendarArrowDown, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeftRight, CircleCheck, CirclePlay, CodeXml, Columns2, Copy, FilePlus2, FileText, FlipHorizontal, House, Layers, Library, Link, List, Lock, Maximize2, NotebookText, PanelLeft, PanelLeftClose, Pencil, Plus, Rows2, Search, Settings, SquareKanban, SquareStack, Star, TextSearch, TriangleAlert, User, Volume2, Waypoints, X } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, BookOpen, Box, Calendar, CalendarArrowDown, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeftRight, CircleCheck, CirclePlay, CodeXml, Columns2, Copy, FilePlus2, FileText, FlipHorizontal, House, Layers, Library, Link, List, Lock, Maximize2, NotebookText, PanelLeft, PanelLeftClose, Pencil, Plus, Rows2, Search, Settings, SquareKanban, SquareStack, Star, TextSearch, TriangleAlert, User, Volume2, Waypoints, X } from 'lucide-react'
 
 const NotebookView      = lazy(() => import('@/views/NotebookView'))
 const SketchbookView    = lazy(() => import('@/views/SketchbookView'))
@@ -33,11 +33,12 @@ const KanbanView        = lazy(() => import('@/views/KanbanView'))
 const PluginManagerView = lazy(() => import('@/views/PluginManagerView'))
 const YjsProofHarness    = lazy(() => import('@/dev/YjsProofHarness'))
 const YjsRelayHarness    = lazy(() => import('@/dev/YjsRelayHarness'))
+const GraphView3D        = lazy(() => import('@/views/GraphView3D'))
 
 const VIEW_LABELS = {
   library: 'Library', reader: 'Reading', 'audio-player': 'Listening',
   notebook: 'Notebook', pdf: 'PDF', sketchbook: 'Sketchbook',
-  flashcard: 'Flashcards', graph: 'Graph', calendar: 'Calendar', kanban: 'Tasks',
+  flashcard: 'Flashcards', graph: 'Graph', graph3d: 'Graph (3D)', calendar: 'Calendar', kanban: 'Tasks',
   plugins: 'Plugins',
 }
 
@@ -83,6 +84,7 @@ function ViewPanel({ view }) {
   else if (view === 'sketchbook')   content = <SketchbookView />
   else if (view === 'flashcard')    content = <FlashcardView />
   else if (view === 'graph')        content = <GraphView />
+  else if (view === 'graph3d')      content = <GraphView3D />
   else if (view === 'calendar')     content = <CalendarView />
   else if (view === 'kanban')        content = <KanbanView />
   else if (view === 'plugins')       content = <PluginManagerView />
@@ -215,20 +217,22 @@ function TabLayoutModal({ onClose, splitDir, splitPanes, setSplitDir, setSplitPa
       onClick={onClose}
     >
       <div
-        style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, width: 380, maxWidth: '92vw', boxShadow: '0 20px 60px rgba(0,0,0,0.55)', overflow: 'hidden' }}
+        style={{
+          background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+          backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+          border: 'none', borderRadius: 14, width: 380, maxWidth: '92vw', overflow: 'hidden' }}
         onClick={e => e.stopPropagation()}
       >
-        {/* Header */}
+        {/* Header — no X, click-away (the overlay onClick) closes it */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px 12px', borderBottom: '1px solid var(--borderSubtle)' }}>
           <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>Tab Layout</span>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'var(--textDim)', cursor: 'pointer', fontSize: 20, lineHeight: 1, padding: '0 2px' }}>×</button>
         </div>
 
         <div style={{ padding: '16px 18px 18px', display: 'flex', flexDirection: 'column', gap: 16 }}>
 
           {/* Open tabs */}
           <div>
-            <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--textDim)', marginBottom: 8 }}>Open Tabs</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text)', marginBottom: 8 }}><List size={10} strokeWidth={2} />Open Tabs</div>
             {tabs.map(tab => (
               <div key={tab.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 8, background: tab.id === activeTabId ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'transparent', marginBottom: 2 }}>
                 <div style={{ width: 6, height: 6, borderRadius: 3, background: tab.id === activeTabId ? 'var(--accent)' : 'var(--border)', flexShrink: 0 }} />
@@ -260,7 +264,7 @@ function TabLayoutModal({ onClose, splitDir, splitPanes, setSplitDir, setSplitPa
 
           {/* Split layout */}
           <div>
-            <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--textDim)', marginBottom: 8 }}>Split View</div>
+            <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text)', marginBottom: 8 }}>Split View</div>
             {isSplit ? (
               <button
                 onClick={endSplit}
@@ -591,9 +595,11 @@ const TAB_CSS = `
   .gnos-tbs-chevron:hover { background: var(--hover); color: var(--text); }
   .gnos-tbs-drop {
     position: absolute; top: calc(100% + 6px); left: 0; right: 0;
-    background: var(--surface); border: 1px solid var(--borderSubtle);
+    background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
     border-radius: 10px; overflow: hidden auto; max-height: 340px;
-    box-shadow: 0 0 0 1px rgba(0,0,0,0.04), 0 10px 24px rgba(0,0,0,0.28); z-index: 10001;
+    z-index: 10001;
     padding: 4px;
   }
   .gnos-tbs-drop-item {
@@ -709,6 +715,7 @@ const VIEW_PREVIEW = {
   sketchbook:   { color: '#e05c7a', icon: <Pencil size={28} strokeWidth={1.6} /> },
   flashcard:    { color: '#e8922a', icon: <Layers size={28} strokeWidth={1.5} /> },
   graph:        { color: '#56d4dd', icon: <Waypoints size={28} strokeWidth={1.6} /> },
+  graph3d:      { color: '#56d4dd', icon: <Box size={28} strokeWidth={1.6} /> },
   pdf:          { color: '#f0883e', icon: <FileText size={28} strokeWidth={1.6} /> },
   calendar:     { color: '#1a6b3a', icon: <Calendar size={28} strokeWidth={1.6} /> },
   kanban:       { color: '#7a1f6e', icon: <SquareKanban size={28} strokeWidth={1.5} /> },
@@ -982,8 +989,8 @@ function MobileBottomBar({ activeView, onTabsOpen, tabsOpen }) {
       {syntaxOpen && activeView === 'notebook' && (
         <div style={{ position: 'fixed', bottom: 'calc(max(12px, env(safe-area-inset-bottom, 0px) + 6px) + 45px + 6px)',
           left: '50%', transform: 'translateX(-50%)', width: 'min(92vw, 420px)', height: 42,
-          background: 'var(--surfaceTranslucent)', border: '1px solid var(--border)', borderRadius: 14,
-          boxShadow: '0 4px 20px rgba(0,0,0,0.22), 0 1px 0 rgba(255,255,255,0.04) inset', zIndex: 9000,
+          background: 'var(--surfaceTranslucent)', border: 'none', borderRadius: 14,
+          zIndex: 9000,
           backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
           display: 'flex', alignItems: 'center', gap: 0 }}>
           <button onClick={() => syntaxScrollRef.current?.scrollBy({ left: -80, behavior: 'smooth' })}
@@ -1430,8 +1437,7 @@ function GnosLoadingScreen({ onDone, initDone = false }) {
       {update && (
         <div style={{
           position: 'relative', zIndex: 2, marginTop: 8,
-          background: p.bg, border: `1px solid ${p.accent}60`,
-          boxShadow: `0 4px 24px rgba(0,0,0,0.18)`,
+          background: p.bg, border: '1px solid var(--border)',
           borderRadius: 12, padding: '14px 18px', width: 280,
           display: 'flex', flexDirection: 'column', gap: 10,
         }}>
@@ -2028,9 +2034,10 @@ const CUSTOMIZE_CSS = `
   .ct2-palette {
     position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%);
     z-index: 10002; width: min(560px, calc(100vw - 48px));
-    background: var(--surface); border: 1px solid var(--borderSubtle);
+    background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--borderSubtle);
     border-radius: 14px; padding: 14px 16px 16px;
-    box-shadow: 0 18px 60px rgba(0,0,0,0.45);
   }
   .ct2-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
   .ct2-title { font-size: 14px; font-weight: 700; color: var(--text); }
@@ -2360,6 +2367,9 @@ export default function App() {
         store.setView('library'); store.setActiveLibTab('library')
         window.dispatchEvent(new CustomEvent('gnos:lib-cmd', { detail: { cmd: 'type-filter', value: id.slice(7) } }))
       }
+      if (id === 'pdf_save' || id === 'pdf_export') {
+        if (store.view === 'pdf') window.dispatchEvent(new CustomEvent('gnos:pdf-cmd', { detail: { cmd: id === 'pdf_save' ? 'save' : 'export' } }))
+      }
       if (id === 'page_settings') {
         // Open the settings panel for whatever view is active
         const v = store.view
@@ -2555,7 +2565,7 @@ export default function App() {
                     <Calendar size={16} strokeWidth={1.5} />
                   </button>
                 )}
-                {tabs.find(t => t.id === activeTabId)?.view !== 'graph' && (
+                {tabs.find(t => t.id === activeTabId)?.view !== 'graph' && tabs.find(t => t.id === activeTabId)?.view !== 'graph3d' && (
                   <button className="gnos-settings-btn" title="Open Nebuli graph"
                     onClick={() => useAppStore.getState().openNewTab({ view: 'graph' })}>
                     <Waypoints size={16} strokeWidth={1.5} />
@@ -2675,8 +2685,10 @@ export default function App() {
         <div style={{
           position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)', zIndex: 99998,
           maxWidth: 420, display: 'flex', alignItems: 'flex-start', gap: 10,
-          background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12,
-          padding: '12px 14px', boxShadow: '0 12px 40px rgba(0,0,0,0.45)', fontSize: 13, color: 'var(--text)',
+          background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+          backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+          border: 'none', borderRadius: 12,
+          padding: '12px 14px', fontSize: 13, color: 'var(--text)',
         }}>
           <TriangleAlert size={16} strokeWidth={1.4} color="#d29922" style={{ flexShrink: 0, marginTop: 1 }} />
           <div style={{ flex: 1, lineHeight: 1.45 }}>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Activity, BookOpen, Clock, TrendingDown, TrendingUp } from 'lucide-react'
 import { loadReadingLog } from '@/lib/storage'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -127,16 +128,17 @@ export default function ProfileContent({ tab = 'stats', library = [], notebooks 
         position: 'fixed', left: tip.x, top: tip.y,
         transform: 'translate(-50%, calc(-100% - 14px))',
         pointerEvents: 'none', zIndex: 4000,
-        background: 'var(--surface)', border: '1px solid var(--border)',
+        background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+        backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+        border: 'none',
         borderRadius: 10, padding: '9px 12px', minWidth: 132,
-        boxShadow: '0 8px 28px rgba(0,0,0,0.35), 0 2px 6px rgba(0,0,0,0.25)',
         animation: 'pcTipIn 0.12s ease',
       }}>
         <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--textDim)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{tip.title}</div>
         <div style={{ fontSize: 19, fontWeight: 800, color: 'var(--text)', letterSpacing: '-0.02em', lineHeight: 1.15, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{tip.big}</div>
         {tip.sub && <div style={{ fontSize: 11, fontWeight: 600, color: tip.subColor || 'var(--textDim)', marginTop: 3, display: 'flex', alignItems: 'center', gap: 4 }}>{tip.sub}</div>}
         {/* pointer */}
-        <div style={{ position: 'absolute', left: '50%', bottom: -5, transform: 'translateX(-50%) rotate(45deg)', width: 9, height: 9, background: 'var(--surface)', borderRight: '1px solid var(--border)', borderBottom: '1px solid var(--border)' }} />
+        <div style={{ position: 'absolute', left: '50%', bottom: -5, transform: 'translateX(-50%) rotate(45deg)', width: 9, height: 9, background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)', borderRight: '1px solid var(--border)', borderBottom: '1px solid var(--border)' }} />
         <style>{`@keyframes pcTipIn{from{opacity:0;transform:translate(-50%,calc(-100% - 8px))}to{opacity:1;transform:translate(-50%,calc(-100% - 14px))}}`}</style>
       </div>
     )
@@ -147,11 +149,11 @@ export default function ProfileContent({ tab = 'stats', library = [], notebooks 
     const avgY = reviewStats.maxM > 0 ? 120 - (Math.min(avgPerDay, reviewStats.maxM) / reviewStats.maxM) * 116 : 120
     const barInsight = (m) => {
       if (m <= 0) return { sub: 'No study logged', color: 'var(--textDim)' }
-      if (m === reviewStats.maxM && reviewStats.maxM > 0) return { sub: '▲ Best day', color: 'var(--accent)' }
+      if (m === reviewStats.maxM && reviewStats.maxM > 0) return { sub: <><TrendingUp size={11} strokeWidth={2.2}/> Best day</>, color: 'var(--accent)' }
       if (avgPerDay <= 0) return null
       const diff = Math.round((m - avgPerDay) / avgPerDay * 100)
-      if (diff > 4)  return { sub: `▲ ${diff}% vs avg`, color: '#4a9c6d' }
-      if (diff < -4) return { sub: `▼ ${Math.abs(diff)}% vs avg`, color: '#c9776a' }
+      if (diff > 4)  return { sub: <><TrendingUp size={11} strokeWidth={2.2}/> {diff}% vs avg</>, color: '#4a9c6d' }
+      if (diff < -4) return { sub: <><TrendingDown size={11} strokeWidth={2.2}/> {Math.abs(diff)}% vs avg</>, color: '#c9776a' }
       return { sub: 'Around average', color: 'var(--textDim)' }
     }
     return (
@@ -170,7 +172,7 @@ export default function ProfileContent({ tab = 'stats', library = [], notebooks 
           <ProfileStatCard value={`${Math.round(reviewStats.minutes/60*10)/10}h`} label="Hours"/>
         </div>
         <div style={{display:'flex',alignItems:'baseline',justifyContent:'space-between',marginBottom:10}}>
-          <div style={{fontSize:11,fontWeight:700,color:'var(--textDim)',textTransform:'uppercase',letterSpacing:'0.07em'}}>
+          <div style={{fontSize:11,fontWeight:700,color:'var(--text)',textTransform:'uppercase',letterSpacing:'0.07em'}}>
             Daily Activity — {reviewPeriod==='week'?'Last 7 Days':reviewPeriod==='month'?'Last 30 Days':'Last 365 Days'}
           </div>
           <div style={{fontSize:10,color:'var(--textDim)',fontWeight:600}}>avg {fmtMins(Math.round(avgPerDay))}/day</div>
@@ -219,7 +221,7 @@ export default function ProfileContent({ tab = 'stats', library = [], notebooks 
           {reviewPeriod!=='year'&&(<div style={{position:'absolute',left:2,right:0,bottom:0,display:'flex',justifyContent:'space-between',fontSize:9,color:'var(--textDim)',opacity:0.6}}><span>{reviewStats.bars[0]?.k.slice(5)}</span><span>{reviewStats.bars[reviewStats.bars.length-1]?.k.slice(5)}</span></div>)}
         </div>
         {recentActive.length>0&&(<>
-          <div style={{fontSize:11,fontWeight:700,color:'var(--textDim)',textTransform:'uppercase',letterSpacing:'0.07em',margin:'22px 0 10px'}}>Recently Active</div>
+          <div style={{display:'flex',alignItems:'center',gap:5,fontSize:11,fontWeight:700,color:'var(--text)',textTransform:'uppercase',letterSpacing:'0.07em',margin:'22px 0 10px'}}><Clock size={11} strokeWidth={2}/>Recently Active</div>
           <div style={{display:'flex',flexDirection:'column',gap:1}}>
             {recentActive.map((it,i)=>(
               <div key={it.id} style={{display:'flex',alignItems:'center',gap:11,padding:'9px 2px',borderTop:i>0?'1px solid var(--borderSubtle)':'none'}}>
@@ -246,7 +248,7 @@ export default function ProfileContent({ tab = 'stats', library = [], notebooks 
         <ProfileStatCard value={Math.round(totalMinutes)}                 label="Total Min"/>
         <ProfileStatCard value={`${Math.round(totalMinutes/60*10)/10}h`} label="Total Hours"/>
       </div>
-      <div style={{fontSize:10,fontWeight:700,color:'var(--textDim)',textTransform:'uppercase',letterSpacing:'0.09em',marginBottom:8,marginTop:4,opacity:0.6}}>Activity — Last 12 Weeks</div>
+      <div style={{display:'flex',alignItems:'center',gap:5,fontSize:10,fontWeight:700,color:'var(--text)',textTransform:'uppercase',letterSpacing:'0.09em',marginBottom:8,marginTop:4}}><Activity size={10} strokeWidth={2}/>Activity — Last 12 Weeks</div>
       <div style={{display:'grid',gridTemplateColumns:'repeat(12,1fr)',gridTemplateRows:'repeat(7,1fr)',gridAutoFlow:'column',gap:3,marginBottom:10}}>
         {heatmapDays.map((d,i)=>{
           const active=tip?.key===d.k
@@ -275,7 +277,7 @@ export default function ProfileContent({ tab = 'stats', library = [], notebooks 
         <span style={{fontSize:9,color:'var(--textDim)',opacity:0.6}}>More</span>
       </div>
       {topBooks.length > 0 && (<>
-        <div style={{fontSize:10,fontWeight:700,color:'var(--textDim)',textTransform:'uppercase',letterSpacing:'0.09em',marginBottom:10,marginTop:4,opacity:0.6}}>Top Books by Progress</div>
+        <div style={{display:'flex',alignItems:'center',gap:5,fontSize:10,fontWeight:700,color:'var(--text)',textTransform:'uppercase',letterSpacing:'0.09em',marginBottom:10,marginTop:4}}><BookOpen size={10} strokeWidth={2}/>Top Books by Progress</div>
         {topBooks.map((b,i)=>{
           const progressPct = b.totalChapters > 1 ? Math.round(((b.currentChapter||0)/(b.totalChapters-1))*100) : 0
           return (

@@ -119,10 +119,11 @@ button { font-family: inherit; }
 .btn-lib-filter:hover { background: var(--hover); border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent); }
 .lib-filter-dropdown {
   position: absolute; top: calc(100% + 6px); left: 0;
-  background: var(--surface); border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
   border-radius: 10px; padding: 5px;
   min-width: 170px; z-index: 300;
-  box-shadow: 0 10px 36px rgba(0,0,0,0.45);
   animation: toolbarPop 0.13s ease;
 }
 .lib-filter-dropdown.hidden { display: none; }
@@ -170,9 +171,10 @@ button { font-family: inherit; }
 /* Search results dropdown */
 .search-results-dropdown {
   position: absolute; top: calc(100% + 6px); left: 0; right: 0;
-  background: var(--surface); border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
   border-radius: 10px; z-index: 200; overflow: hidden;
-  box-shadow: 0 12px 40px rgba(0,0,0,0.4);
   max-height: 320px; overflow-y: auto;
 }
 .search-result-item {
@@ -262,11 +264,10 @@ button { font-family: inherit; }
    the card edges with the same rounded-square corners as the item cards. */
 .library-footer {
   flex-shrink: 0;
-  margin: 6px 8px 8px;
-  padding: 7px 20px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 9px 18px;
+  background: var(--surface);
+  border-top: 1px solid var(--borderSubtle);
+  border-radius: 12px 12px 0 0;
 }
 .streak-section { display: flex; align-items: center; gap: 9px; justify-content: center; }
 .streak-label { font-size: 10px; font-weight: 400; color: var(--textDim); }
@@ -558,7 +559,7 @@ button { font-family: inherit; }
 /* (toggle styling unified — see .gnos-toggle in section 12 near end of file) */
 
 /* === TOAST === */
-.toast { position: fixed; bottom: 24px; right: 24px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 18px; font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 10px; box-shadow: 0 8px 32px rgba(0,0,0,0.3); z-index: 400; max-width: 320px; }
+.toast { position: fixed; bottom: 24px; right: 24px; background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: 10px; padding: 12px 18px; font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 10px; z-index: 400; max-width: 320px; }
 .toast.error { border-color: #f85149; color: #f85149; }
 .spinner { width: 14px; height: 14px; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -600,8 +601,8 @@ button { font-family: inherit; }
 .btn-reader-icon:hover { background: var(--surfaceAlt); color: var(--text); border-color: var(--accent); }
 .btn-reader-icon.playing { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); border-color: var(--accent); }
 
-.dropdown { position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; min-width: 280px; max-width: 380px; max-height: 420px; overflow-y: auto; z-index: 200; box-shadow: 0 12px 48px rgba(0,0,0,0.35); text-align: left; }
-.dropdown-header { padding: 12px 16px 10px; border-bottom: 1px solid var(--borderSubtle); position: sticky; top: 0; background: var(--surface); z-index: 1; }
+.dropdown { position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: 12px; min-width: 280px; max-width: 380px; max-height: 420px; overflow-y: auto; z-index: 200; text-align: left; }
+.dropdown-header { padding: 12px 16px 10px; border-bottom: 1px solid var(--borderSubtle); position: sticky; top: 0; background: color-mix(in srgb, var(--surfaceAlt) 90%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); z-index: 1; }
 .drop-title { font-size: 13px; font-weight: 700; font-family: var(--font-serif); line-height: 1.3; margin-bottom: 2px; }
 .drop-stats { font-size: 11px; color: var(--textDim); margin-bottom: 8px; }
 .chapter-search-input { width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 6px 10px; border-radius: 6px; font-size: 12px; outline: none; }
@@ -614,7 +615,7 @@ button { font-family: inherit; }
 .chapter-item .ch-pgs, .chapter-item .ch-sub { font-size: 10px; color: var(--textDim); }
 .chapter-item .ch-sub { margin-top: 1px; }
 
-.settings-panel { position: fixed; right: 16px; top: 56px; width: 260px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; z-index: 200; box-shadow: 0 8px 32px rgba(0,0,0,0.28); max-height: calc(100vh - 80px); overflow-y: auto; }
+.settings-panel { position: fixed; right: 16px; top: 56px; width: 260px; background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: 10px; padding: 18px; z-index: 200; max-height: calc(100vh - 80px); overflow-y: auto; }
 .settings-panel .gnos-slider { width: 100%; }
 .settings-panel .gnos-select { width: 100%; }
 
@@ -849,8 +850,10 @@ button { font-family: inherit; }
 /* === WORD LOOKUP POPUP === */
 .word-popup {
   position: fixed; z-index: 500;
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 10px; box-shadow: 0 8px 32px rgba(0,0,0,0.35);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
   min-width: 200px; max-width: 320px; overflow: hidden;
 }
 .word-popup-actions {
@@ -882,8 +885,10 @@ button { font-family: inherit; }
 .selection-toolbar {
   position: fixed; z-index: 700;
   display: flex; overflow: hidden;
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: 8px;
   animation: toolbarPop 0.12s ease;
   pointer-events: auto;
 }
@@ -904,8 +909,10 @@ button { font-family: inherit; }
 /* === SUMMARY POPUP === */
 .summary-popup {
   position: fixed; z-index: 700;
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 12px; box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
   width: 340px; max-width: 90vw; overflow: hidden;
   animation: toolbarPop 0.15s ease;
 }
@@ -930,8 +937,10 @@ button { font-family: inherit; }
 /* === ADD NOTE PANEL === */
 .note-add-panel {
   position: fixed; z-index: 700;
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 12px; box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
   width: 320px; max-width: 90vw;
   animation: toolbarPop 0.15s ease;
 }
@@ -963,8 +972,10 @@ button { font-family: inherit; }
 .notes-viewer-panel {
   position: fixed; right: 20px; top: 64px;
   width: 300px; max-height: calc(100vh - 80px);
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 12px; box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
   z-index: 600; display: flex; flex-direction: column; overflow: hidden;
 }
 .notes-scroll { flex: 1; overflow-y: auto; padding: 4px 0; }
@@ -995,8 +1006,10 @@ button { font-family: inherit; }
 /* === AUDIO PANEL === */
 .audio-panel {
   position: fixed; z-index: 650;
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 12px; box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
   width: 280px; overflow: hidden;
   animation: toolbarPop 0.15s ease;
 }
@@ -1083,9 +1096,10 @@ mark.reader-note-highlight {
    targeted) — collapsed into the one block here. */
 .context-menu {
   position: fixed; z-index: var(--z-popover);
-  background: var(--surface); border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
   border-radius: 5px; padding: 3px; min-width: 160px;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.4);
 }
 .ctx-item {
   display: flex; align-items: center; gap: 8px;
@@ -1109,6 +1123,13 @@ mark.reader-note-highlight {
 .ctx-item-empty { padding: 5px 7px; font-size: 12px; color: var(--textDim); font-style: italic; }
 .ctx-divider { height: 1px; background: var(--borderSubtle); margin: 3px 7px; }
 
+/* Collection picker row (CollectionSwitcher, SideNav.jsx) — kebab stays
+   hidden until the row is hovered, same reveal-on-hover pattern as the
+   sidebar's item dots menu. */
+.cs-picker-row .cs-picker-kebab { opacity: 0; transition: opacity 0.1s, background 0.1s; }
+.cs-picker-row:hover .cs-picker-kebab { opacity: 1; }
+.cs-picker-kebab:hover { background: var(--surfaceAlt) !important; color: var(--text) !important; }
+
 /* === COLLECTIONS === */
 .collection-card {
   border-radius: 12px; overflow: hidden;
@@ -1116,7 +1137,7 @@ mark.reader-note-highlight {
   cursor: pointer; transition: transform 0.15s, box-shadow 0.15s;
   margin-bottom: 16px; width: 100%;
 }
-.collection-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.25); }
+.collection-card:hover { transform: translateY(-2px); }
 .collection-header {
   padding: 12px 16px; display: flex; align-items: center; justify-content: space-between;
 }
@@ -1355,9 +1376,10 @@ mark.reader-note-highlight {
 /* Search result dropdown — matches library .search-dropdown exactly */
 .nb-search-results {
   position: absolute; top: calc(100% + 6px); left: 0; right: 0;
-  background: var(--surface); border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
   border-radius: 10px; z-index: 400; overflow: hidden;
-  box-shadow: 0 12px 32px rgba(0,0,0,0.45);
   max-height: 360px; overflow-y: auto;
 }
 .nb-search-results.hidden { display: none; }
@@ -1609,10 +1631,11 @@ mark.nb-find-mark-active {
 /* Table context menu */
 .nb-table-ctx {
   position: fixed; z-index: 9999;
-  background: var(--bg); border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
   border-radius: 6px; padding: 4px 0;
   font-size: 13px; font-family: var(--font-ui);
-  box-shadow: 0 4px 16px rgba(0,0,0,.35);
   min-width: 170px; user-select: none;
 }
 .nb-table-ctx-item {
@@ -1704,7 +1727,6 @@ mark.nb-find-mark-active {
   transform: translateY(0);
   opacity: 1;
   pointer-events: all;
-  box-shadow: 0 4px 20px rgba(0,0,0,0.18);
 }
 /* In zen mode, sidenav clears the top so it never sits under the traffic
    lights (the header is hidden). */
@@ -1729,7 +1751,6 @@ body.zen-active .gnos-content-frame.pushed { margin-left: 0 !important; }
 .gnos-content-frame.zen-force-nav .sidenav-panel,
 body.zen-active .gnos-content-frame.zen-force-nav .sidenav-panel.pinned {
   transform: translateX(0) !important;
-  box-shadow: 8px 0 32px rgba(0,0,0,0.22) !important;
 }
 
 /* ── Zen mode — hide all view headers while active ───────────────────────── */
@@ -1776,7 +1797,6 @@ body.zen-active .gnos-titlebar {
   align-items: center;
   background: var(--surface);
   border-radius: 8px;
-  box-shadow: 0 4px 18px rgba(0,0,0,0.28);
   transform: translateY(-160%);
   pointer-events: none;
 }
@@ -1788,7 +1808,6 @@ body.zen-active .gnos-titlebar.zen-peek-top {
    (as the floating card) instead of only peeking on hover. */
 body.zen-active .sidenav-panel.pinned.open {
   transform: translateX(0) !important;
-  box-shadow: 8px 0 32px rgba(0,0,0,0.22) !important;
 }
 /* Smooth transition for the per-view headers' zen show/hide (see the
    max-height/opacity block above). */
@@ -2246,11 +2265,10 @@ body.zen-active .nb-content-wrap {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
   border: 1px solid var(--border);
   border-radius: 24px;
   padding: 8px 14px 8px 16px;
-  box-shadow: 0 4px 24px rgba(0,0,0,0.35);
   min-width: 320px;
   max-width: 560px;
   backdrop-filter: blur(12px);
@@ -2426,10 +2444,10 @@ body.zen-active .nb-content-wrap {
 
 /* ── Slash-command menu (CM6 autocomplete tooltip, app language) ─────────── */
 .cm-tooltip.cm-tooltip-autocomplete {
-  background: var(--surface) !important;
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent) !important;
+  backdrop-filter: blur(14px) !important; -webkit-backdrop-filter: blur(14px) !important;
   border: 1px solid var(--border) !important;
   border-radius: 10px !important;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.35) !important;
   padding: 4px !important;
   overflow: hidden;
 }
@@ -2455,100 +2473,101 @@ body.zen-active .nb-content-wrap {
   text-decoration: none; color: var(--accent);
 }
 
-/* ── Main Player ── */
+/* ── Main Player — modern audio-player card language ─────────────────────── */
 .ap-main {
   flex: 1; display: flex; flex-direction: column;
   align-items: center; justify-content: center;
-  padding: 40px 60px; gap: 28px; overflow: hidden;
+  padding: 40px 60px; gap: 22px; overflow: hidden;
   background: var(--readerBg, var(--bg));
 }
 
-/* Cover art */
+/* Cover art — large rounded card; playing state reads via subtle lift, not glow */
 .ap-cover-wrap {
   position: relative; flex-shrink: 0;
 }
 .ap-cover {
-  width: 220px; height: 220px; border-radius: 14px;
+  width: 240px; height: 240px; border-radius: 10px;
   background: var(--surfaceAlt);
-  border: 1px solid var(--border);
-  box-shadow: 0 16px 48px rgba(0,0,0,0.4), 0 4px 16px rgba(0,0,0,0.2);
+  box-shadow: 0 10px 26px rgba(0,0,0,0.3);
   display: flex; align-items: center; justify-content: center;
   overflow: hidden; position: relative; z-index: 2;
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
+  transition: transform 0.4s cubic-bezier(.22,1,.36,1), box-shadow 0.4s ease;
   color: var(--textDim);
 }
 .ap-cover.playing {
-  transform: scale(1.03);
-  box-shadow: 0 20px 60px rgba(0,0,0,0.5), 0 4px 20px color-mix(in srgb, var(--accent) 15%, transparent);
+  transform: scale(1.015);
+  box-shadow: 0 14px 32px rgba(0,0,0,0.36);
 }
 .ap-cover-placeholder { display: flex; align-items: center; justify-content: center; }
-#ap-cover-img { width: 100%; height: 100%; object-fit: cover; border-radius: 14px; }
+#ap-cover-img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; }
 
-/* Track info */
-.ap-track-info { text-align: center; max-width: 480px; }
+/* Track info — left-aligned under the art, Apple Music style (not a centered stack) */
+.ap-track-info { text-align: left; width: 100%; max-width: 480px; }
 .ap-track-title {
-  font-size: 22px; font-weight: 700;
-  color: var(--text); font-family: var(--font-serif);
-  line-height: 1.2; margin-bottom: 6px;
+  font-size: 20px; font-weight: 700;
+  color: var(--text); font-family: var(--font-ui);
+  line-height: 1.25; margin-bottom: 3px; letter-spacing: -0.015em;
 }
 .ap-track-author {
-  font-size: 13px; color: var(--textMuted);
+  font-size: 13.5px; color: var(--textMuted);
   font-family: var(--font-ui);
 }
 .ap-track-chapter {
   font-size: 11px; color: var(--textDim);
-  font-family: var(--font-ui); margin-top: 4px;
-  letter-spacing: 0.03em;
+  font-family: var(--font-ui); margin-top: 6px;
+  letter-spacing: 0.03em; text-align: left;
+  display: inline-block; cursor: pointer; background: none; border: none;
+  padding: 0; transition: color 0.15s;
 }
+.ap-track-chapter:hover { color: var(--textMuted); }
 
-/* Progress */
+/* Progress — flat, quiet, monochrome (Apple Music: no accent color on the bar) */
 .ap-progress-wrap {
   display: flex; align-items: center; gap: 12px;
   width: 100%; max-width: 480px;
 }
 .ap-time {
-  font-size: 11px; color: var(--textDim);
+  font-size: 11.5px; color: var(--textDim);
   font-family: var(--font-ui); min-width: 38px; text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .ap-progress-bar-track {
-  flex: 1; height: 4px; border-radius: 2px;
+  flex: 1; height: 4px; border-radius: 999px;
   background: var(--progressTrack); position: relative; cursor: pointer;
-  transition: height 0.1s;
+  transition: height 0.12s;
 }
 .ap-progress-bar-track:hover { height: 6px; }
 .ap-progress-fill {
-  height: 100%; border-radius: 2px;
-  background: linear-gradient(90deg, var(--accent), var(--accentSecondary));
+  height: 100%; border-radius: 999px;
+  background: var(--textMuted);
   width: 0%; pointer-events: none;
   transition: width 0.25s linear;
 }
 .ap-progress-thumb {
-  position: absolute; top: 50%; right: -1px;
-  width: 12px; height: 12px; border-radius: 50%;
-  background: var(--text); transform: translate(50%, -50%) scale(0);
-  pointer-events: none; transition: transform 0.15s;
+  position: absolute; top: 50%;
+  width: 11px; height: 11px; border-radius: 50%;
+  background: var(--text);
+  pointer-events: none; transition: opacity 0.15s; opacity: 0;
 }
-.ap-progress-bar-track:hover .ap-progress-thumb { transform: translate(50%, -50%) scale(1); }
+.ap-progress-bar-track:hover .ap-progress-thumb { opacity: 1; }
 
-/* Controls */
+/* Controls — flat monochrome transport row, Apple Music style (no colored/filled center button) */
 .ap-controls {
-  display: flex; align-items: center; gap: 6px;
+  display: flex; align-items: center; gap: 18px;
 }
 .ap-ctrl-btn {
   background: none; border: none; color: var(--textMuted);
   cursor: pointer; display: flex; align-items: center; justify-content: center;
-  padding: 8px; border-radius: 8px; transition: color 0.15s, background 0.15s;
+  padding: 8px; border-radius: 50%; transition: color 0.15s, transform 0.12s;
 }
-.ap-ctrl-btn:hover { color: var(--text); background: var(--surfaceAlt); }
+.ap-ctrl-btn:hover { color: var(--text); transform: scale(1.06); }
+.ap-ctrl-btn:active { transform: scale(0.94); }
 .ap-play-pause {
-  width: 52px; height: 52px;
-  background: var(--accent) !important;
-  color: #fff !important; border-radius: 50% !important;
-  border: none !important;
-  transition: transform 0.15s, opacity 0.15s !important;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+  width: 44px; height: 44px;
+  color: var(--text) !important;
 }
-.ap-play-pause:hover { transform: scale(1.06) !important; opacity: 0.9; }
+.ap-play-pause:hover { transform: scale(1.06); }
+.ap-play-pause:active { transform: scale(0.96); }
 .ap-speed-cycle {
   font-size: 12px; font-weight: 700; font-family: var(--font-ui);
   min-width: 44px; border-radius: 6px !important;
@@ -2556,6 +2575,25 @@ body.zen-active .nb-content-wrap {
   background: var(--surfaceAlt) !important;
   color: var(--text) !important;
   padding: 5px 9px !important;
+}
+
+/* Bottom utility row — pill chips (sleep timer / speed), mirrors modern-player refs */
+.ap-util-row {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; max-width: 480px; justify-content: center;
+}
+.ap-util-chip {
+  display: flex; align-items: center; gap: 6px;
+  padding: 9px 16px; border-radius: 999px;
+  background: var(--surfaceAlt); border: 1px solid var(--borderSubtle);
+  color: var(--text); font-size: 12.5px; font-weight: 600; font-family: var(--font-ui);
+  cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.12s;
+}
+.ap-util-chip:hover { background: var(--hover); transform: translateY(-1px); }
+.ap-util-chip.active {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surfaceAlt));
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
 }
 
 /* Volume */
@@ -2577,8 +2615,9 @@ body.zen-active .nb-content-wrap {
 /* Responsive: hide sidebar on very small screens */
 @media (max-width: 600px) {
   .ap-sidebar { display: none; }
-  .ap-cover { width: 160px; height: 160px; }
-  .ap-track-title { font-size: 18px; }
+  .ap-cover { width: 170px; height: 170px; }
+  .ap-track-title { font-size: 19px; }
+  .ap-util-row { flex-wrap: wrap; }
 }
 /* AudiobookCard uses book-card-container root — wire hover for audio cover */
 .book-card-container:hover .audio-album-cover {
@@ -2617,7 +2656,6 @@ body.zen-active .nb-content-wrap {
 }
 .gnos-sidebar.open {
   transform: translateX(0);
-  box-shadow: 4px 0 32px rgba(0,0,0,0.28);
 }
 
 /* Header */
@@ -2733,9 +2771,10 @@ body.zen-active .nb-content-wrap {
 }
 
 .cm-question-dropdown {
-  background: var(--surface); border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
   border-radius: 8px; padding: 8px; width: 240px;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.4);
   display: flex; flex-direction: column; gap: 10px;
 }
 .cm-qd-section { display: flex; flex-direction: column; gap: 4px; }
@@ -2785,10 +2824,10 @@ body.zen-active .nb-content-wrap {
 
 /* === CODEMIRROR AUTOCOMPLETE TOOLTIP === */
 .cm-tooltip.cm-tooltip-autocomplete {
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.45);
   padding: 4px;
   font-family: var(--font-ui);
   animation: toolbarPop 0.13s ease;
@@ -3037,7 +3076,6 @@ body.reader-focus-mode .reader-card { height: 100% !important; min-height: 0 !im
   background: var(--surfaceTranslucent);
   border: 1px solid var(--border);
   border-radius: 12px;
-  box-shadow: 0 2px 12px rgba(0,0,0,0.22);
   overflow: hidden;
   animation: toolbarPop 0.15s ease;
 }
@@ -3057,10 +3095,10 @@ body.reader-focus-mode .reader-card { height: 100% !important; min-height: 0 !im
 .mobile-search-results {
   position: fixed; bottom: calc(max(12px, env(safe-area-inset-bottom, 0px) + 6px) + 45px + 8px); left: 16px; right: 16px;
   max-height: 55vh; overflow-y: auto;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border);
   border-radius: 14px;
-  box-shadow: 0 8px 28px rgba(0,0,0,0.35);
   z-index: var(--z-floating-chrome);
   animation: toolbarPop 0.15s ease;
   padding: 4px 0;
@@ -3086,10 +3124,10 @@ body.reader-focus-mode .reader-card { height: 100% !important; min-height: 0 !im
   left: 12px; right: 12px;
   height: 40px; z-index: var(--z-mobile-modal);
   display: flex; align-items: center;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border);
   border-radius: 12px;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.25);
   overflow: hidden;
   animation: mobileRowIn 0.2s cubic-bezier(0.4,0,0.2,1);
 }
@@ -3297,8 +3335,10 @@ body.reader-focus-mode .reader-card { height: 100% !important; min-height: 0 !im
 /* ── Sketchbook mobile settings panel ───────────────────────────────────── */
 .mobile-sb-settings-panel {
   position: fixed; top: max(56px, calc(env(safe-area-inset-top, 0px) + 56px)); left: 12px; right: 12px; z-index: var(--z-mobile-modal);
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 14px; box-shadow: 0 8px 28px rgba(0,0,0,0.35);
+  background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
   padding: 16px; animation: toolbarPop 0.15s ease;
 }
 
@@ -3354,11 +3394,10 @@ body.tabs-open .mobile-streak-float { display: none !important; }
   border-radius: 16px; overflow: hidden; cursor: pointer;
   border: 2px solid var(--border);
   background: var(--bg);
-  box-shadow: 0 2px 12px rgba(0,0,0,0.18);
   transition: border-color 0.15s, transform 0.12s;
   -webkit-tap-highlight-color: transparent;
 }
-.mobile-tab-card.active-tab { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 4px 20px color-mix(in srgb, var(--accent) 18%, transparent); }
+.mobile-tab-card.active-tab { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .mobile-tab-card:active { transform: scale(0.96); }
 .mobile-tab-card-preview {
   height: 110px;
@@ -3472,9 +3511,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .context-menu, .ctx-submenu, .lib-filter-dropdown, .search-dropdown, .search-results-dropdown {
   animation: gnos-pop-in 0.13s cubic-bezier(0.2, 0.8, 0.3, 1);
   transform-origin: top;
-  border-color: var(--borderSubtle);
-  box-shadow: 0 0 0 1px rgba(0,0,0,0.04), 0 10px 24px rgba(0,0,0,0.28), 0 24px 64px rgba(0,0,0,0.22);
+  border-color: var(--border);
 }
+/* Submenus (e.g. "Add to Collection") used to nest inside the parent
+   .context-menu's DOM, so its blur sampled the parent's already-translucent
+   pixels and the two compounded into a washed-out, non-frosted look.
+   CtxSubmenu now portals to <body> as its own sibling instead, so it just
+   inherits .context-menu's normal 78%-mix + blur and reads as real frosted
+   glass — no override needed here any more. */
 
 /* 7. Library canvas — a touch more breathing room */
 .lib-tab-panel { padding: 20px 40px 28px; }
@@ -3583,9 +3627,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .cm-task-card-w {
   border-radius: 8px !important;
   border-color: var(--borderSubtle) !important;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.08) !important;
+  box-shadow: none !important;
 }
-.cm-task-card-w:hover { box-shadow: 0 3px 10px rgba(0,0,0,0.16) !important; }
 .cm-timer-prev, .cm-pomo-prev, .cm-mathzone-badge {
   border-color: var(--borderSubtle) !important;
 }

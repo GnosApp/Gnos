@@ -4,7 +4,23 @@ import { loadArchivePointer, loadPreferences, loadLibrary, getPluginsDir } from 
 import { applyTheme, BUILT_IN_THEMES } from '@/lib/themes'
 import { SYNTAX_SUBTABS, SYNTAX_SECTIONS } from '@/lib/markdownSyntaxRef'
 import { Toggle, Select } from '@/components/Controls'
+import { PALETTE, AVATAR_ICONS } from '@/lib/collab/ids'
 import { Archive, BookOpen, Calendar, Contrast, Keyboard, MoveDiagonal2, NotebookText, Puzzle, Settings, StickyNote, Volume2 } from 'lucide-react'
+
+// Renders one AVATAR_ICONS entry (src/lib/collab/ids.js — `[tag, props][]`,
+// the same raw shape src/collab/GuestApp.jsx's own `Icon` component turns
+// into SVG) as real SVG children. Duplicated rather than imported — that
+// component lives in a page bundled separately for the web guest client
+// (src/collab-main.jsx), pulling it into the desktop settings window would
+// cross a bundle boundary for one render helper.
+function CollabIcon({ id, size = 15 }) {
+  const entry = AVATAR_ICONS.find(i => i.id === id) || AVATAR_ICONS[0]
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      {entry.node.map(([tag, props], i) => { const Tag = tag; return <Tag key={i} {...props} /> })}
+    </svg>
+  )
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SettingsWindowView — dedicated macOS-style settings window (label "settings").
@@ -287,7 +303,7 @@ export default function SettingsWindowView() {
         {section === 'general' && (
           <>
             <Group title="Profile">
-              <Row label="Name" desc="Shown on your library profile" last>
+              <Row label="Name" desc="Shown on your library profile and to guests in Live Share">
                 <input
                   className="sw-input"
                   value={s.username || ''}
@@ -296,6 +312,36 @@ export default function SettingsWindowView() {
                   onBlur={e => pref('username', e.target.value)}
                 />
               </Row>
+              <Row label="Live Share color" desc="Your cursor and name tag color when hosting a session" last>
+                <span />
+              </Row>
+              <div className="sw-collab-picker">
+                <div className="sw-collab-grid">
+                  {PALETTE.map(c => (
+                    <button
+                      key={c} type="button" onClick={() => pref('collabColor', c)} title={c} aria-pressed={c === s.collabColor}
+                      className="sw-collab-swatch"
+                      style={{ background: c, boxShadow: c === s.collabColor ? `0 0 0 2px var(--surface), 0 0 0 4px ${c}` : 'none' }}
+                    />
+                  ))}
+                </div>
+              </div>
+              <Row label="Live Share icon" desc="Shown above your cursor to guests" last>
+                <span />
+              </Row>
+              <div className="sw-collab-picker">
+                <div className="sw-collab-grid">
+                  {AVATAR_ICONS.map(({ id }) => (
+                    <button
+                      key={id} type="button" onClick={() => pref('collabIcon', id)} title={id} aria-pressed={id === s.collabIcon}
+                      className={`sw-collab-icon-btn${id === s.collabIcon ? ' active' : ''}`}
+                      style={id === s.collabIcon ? { color: s.collabColor, background: `color-mix(in srgb, ${s.collabColor} 14%, transparent)`, boxShadow: `inset 0 0 0 1.5px ${s.collabColor}` } : undefined}
+                    >
+                      <CollabIcon id={id} />
+                    </button>
+                  ))}
+                </div>
+              </div>
             </Group>
             <Group title="Layout">
               <Row label="Sidebar always visible" desc="Keep the sidebar pinned like a native app. Off = floating sidebar that hides.">
@@ -696,4 +742,21 @@ const SW_CSS = `
     padding: 2px 7px; color: var(--accent); flex-shrink: 0; min-width: 130px;
   }
   .sw-syntax-row span { font-size: 12px; color: var(--textDim); }
+
+  .sw-collab-picker { padding: 0 14px 11px; border-bottom: 1px solid var(--borderSubtle); }
+  .sw-collab-picker:last-child { border-bottom: none; }
+  .sw-collab-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px; }
+  .sw-collab-swatch {
+    aspect-ratio: 1; width: 100%; min-width: 0; border-radius: 6px; border: none; padding: 0; cursor: pointer;
+    transition: transform .1s ease, box-shadow .12s ease;
+  }
+  .sw-collab-swatch:hover { transform: scale(1.1); }
+  .sw-collab-icon-btn {
+    aspect-ratio: 1; width: 100%; min-width: 0; border-radius: 6px; cursor: pointer; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--surfaceAlt); border: 1px solid var(--border); color: var(--textDim);
+    transition: background .12s ease, border-color .12s ease, color .12s ease, transform .1s ease;
+  }
+  .sw-collab-icon-btn:hover { background: var(--hover); color: var(--text); }
+  .sw-collab-icon-btn.active { border-color: transparent; }
 `

@@ -3493,3 +3493,424 @@ the reader's font stack is unchanged.
 `public/fonts/` and `scripts/vendor-fonts.mjs`, put the `?inline` KaTeX CSS injection
 and the cdnjs jQuery/MathQuill script loaders back in `NotebookView.jsx`, and
 `npm rm jquery mathquill`.
+
+## A136. `EditItemModal` — field labels get an icon + go full-white
+
+Kicks off a new lens on the popup-revamp project (per-project memory,
+`project_popup_revamp`): not a redesign, a sweep for verbosity/missing-icon/
+dim-label issues across every popup, one component at a time, same
+small-steps workflow as the rest of that project.
+
+`EditItemModal` (`src/views/LibraryView.jsx:223`, used for notebook/
+sketchbook/deck/collection edit and the book/audiobook metadata editor) had
+every field label (`Name`, `Author`, `Rating`, `Genre Tags`, `Description`,
+`Color`, `Cover Image`) in `var(--textDim)` with no icon — plain dim
+uppercase text, the exact pattern flagged. Added a small `Label` helper
+(11px icon + the existing uppercase label style) and switched the label
+color to `var(--text)` (white) so the field name — the thing telling the
+user what they're about to type — reads as primary structure, not muted
+meta. Icons: `Type` (Name), `User` (Author), `Star` (Rating), `Tag` (Genre
+Tags), `AlignLeft` (Description), `Palette` (Color), `ImagePlus` (Cover
+Image) — all `lucide-react`, matching the app's icon convention. Labels
+were already minimum-text (single words/two-word phrases); no copy cut.
+
+**Verified live**: onboarding-bypass preview, right-click → Edit… on a
+notebook card opens the modal with `fields=['color','image']` — confirmed
+`NAME`/`COLOR`/`COVER IMAGE` all render with icon + white text. `npx eslint
+src/views/LibraryView.jsx` — no new errors in the edited region (223-355),
+pre-existing baseline elsewhere unchanged. `npx vite build` green.
+
+Next in this lens: continue through `PLAN_POPUP_REVAMP.md`'s component list
+(context menu / add popup already lean per Pass 1-2; settings modal, kanban
+modal, dropdowns, `ProfileModal` still to check for the same verbosity/
+icon/emphasis pattern).
+
+## A137. `CollectionSwitcher` picker header + `SettingsSectionLabel` go white
+
+Continues the verbosity/icon/emphasis lens from A136. This is the exact
+case the user cited as their example: "Collections" over the collection
+picker (`src/components/SideNav.jsx:386`, the sidebar-footer workspace
+switcher's popup) was `var(--textDim)` at `opacity: 0.6` — doubly dimmed.
+Switched to `var(--text)` (white) and added an `Archive` icon (already
+imported in this file, matches the icon used for "Collection" everywhere
+else in the app).
+
+Same pattern found one scroll down in the same file:
+`SettingsSectionLabel` (`SideNav.jsx:485`, used for every section header
+in `UniversalSettingsModal` — "Theme", "Focus", "Reading", etc. across all
+7 tabs) was `var(--textDim)` at `opacity: 0.55`. These are structural
+section labels, not secondary meta — switched to `var(--text)`, no
+opacity. Left `SettingsRow`'s `desc` prop (the smaller explanatory line
+under a setting) dim — that's genuinely secondary help text, not a
+declaring label, so it stays in the dim bucket per the color-hierarchy
+rule the redesign passes already established.
+
+No icon added to `SettingsSectionLabel` — it's reused across ~20 different
+section headers with no single icon that would fit all of them without
+inventing one per section (out of scope for this pass; flag for a future
+pass if wanted).
+
+**Verified live**: onboarding-bypass preview. Sidebar footer → workspace
+switcher popup: "COLLECTIONS" header now icon+white. Settings (gear icon,
+bottom of sidebar) → Appearance tab: "THEME"/"FOCUS" section headers now
+white. `npx eslint src/components/SideNav.jsx` — 2 pre-existing errors
+(`ICON_EDIT_ITEM`/`ICON_TRASH` undefined, line ~2373) unrelated to lines
+386/485. `npx vite build` green.
+
+## A138. `KanbanCardModal` field labels get icons; shared `FieldLabel` extracted
+
+Continues the verbosity/icon/emphasis lens (A136-A137). `KanbanCardModal`
+(`src/views/LibraryView.jsx:1025`) already had correct white labels from
+its A115/A116 color-hierarchy pass, just no icons — Title/Priority/Due
+Date/Description/Comments were plain text. Added: `Type` (Title), `Flag`
+(Priority), `Calendar` (Due Date), `AlignLeft` (Description),
+`MessageSquare` (Comments) — all already imported in this file, no new
+icons needed. Also trimmed the two subtitle lines ("Add a task to this
+column."/"Update the details for this task.") — dropped trailing periods
+and "the details for" ("Update task details"), matching the
+minimum-text-needed direction of this lens.
+
+**Real bug caught by lint, not by eye**: my first pass at this (and, it
+turns out, retroactively at A136's `EditItemModal` too — same mistake, just
+missed in that entry's lint check) defined the label-with-icon helper as a
+component *inside* the modal's render function. `eslint`'s
+`react-hooks/static-components` rule caught it: a component declared
+during render gets recreated — and its internal state reset — on every
+re-render. Neither modal's `Label` held state itself, but it's still the
+kind of bug this rule exists to catch before it becomes one. Fixed by
+extracting a single shared `FieldLabel` component to module scope
+(`LibraryView.jsx`, just above `TABS`) — icon + text, always `var(--text)`,
+used by both `EditItemModal` and `KanbanCardModal` now instead of two
+near-duplicate local definitions. (A prop named `icon: Icon` — destructure-
+rename to a capitalized JSX-usable name — separately tripped
+`no-unused-vars` on the capitalized binding even though it's used in the
+returned JSX; worked around by taking `props` plain and reading
+`props.icon`, no functional difference.)
+
+**Verified live**: onboarding-bypass preview, `navigate({view:'kanban'})`.
+"New Task" create modal: all 4 labels (TITLE/PRIORITY/DUE DATE/
+DESCRIPTION) render icon+white, trimmed subtitle confirmed. Created a real
+card through the UI to confirm the save path still works end to end.
+Comments label (`MessageSquare`, edit-mode only) verified by code inspection
+using the same `FieldLabel` call already confirmed working elsewhere in
+the same modal — didn't re-screenshot separately.
+`npx eslint src/views/LibraryView.jsx --no-cache`: 15 problems, down from
+23 (fewer than A136 left it — the fix here removed the very
+static-components warnings that pass introduced), all pre-existing/
+unrelated (verified none fall in either modal's line range). `npx vite
+build` green.
+
+## A139. `CollectionEditModal`, `MissingSourceModal`, `ProfileModal`/`ProfileContent` — same lens
+
+Continues A136-A138. Three more spots hit the same dim-label /
+missing-icon / verbosity patterns:
+
+- **`CollectionEditModal`** (`src/components/SideNav.jsx:1309`) — same bug
+  as `EditItemModal`/`KanbanCardModal`: Name/Icon/Color labels were
+  `var(--textDim)`, no icons. Fixed inline (this modal is small enough
+  not to warrant its own shared helper) — `Type`, `SquarePen`, `Palette`.
+- **`MissingSourceModal`** (`src/views/LibraryView.jsx:369`) — a
+  confirmation dialog, not a form, so no labels to fix, but its body copy
+  was more words than needed: "it may have been moved or deleted outside
+  Gnos. Remove this book from your library? (Goes to the OS Trash, same as
+  Delete — not permanent.)" → "moved or deleted outside Gnos. Remove from
+  library? (Goes to OS Trash, not permanent.)". Meaning unchanged, just
+  fewer words carrying it.
+- **`ProfileModal`/`ProfileContent`** (`src/components/ProfileContent.jsx`)
+  — three section headers ("Recently Active", "Activity — Last 12 Weeks",
+  "Top Books by Progress") were dim + `opacity:0.6-0.7` on top of that
+  (double-dimmed, same pattern as A137's `CollectionSwitcher` finding) —
+  switched to white, added `Clock`/`Activity`/`BookOpen`. Left
+  `ProfileStatCard`'s per-stat caption (the small label under each big
+  number, e.g. "Day Streak") dim on purpose — that's the established
+  value-is-white/caption-is-dim hierarchy from the redesign passes, a
+  different bucket than a section header.
+- **Real unicode-icon bug, found in passing** (habits tab checkbox,
+  `LibraryView.jsx` ~1744): a literal `'✓'` character standing in for a
+  checkmark icon — the exact craft-floor-banned pattern this whole
+  project has been sweeping out everywhere else. Replaced with
+  `lucide-react`'s `Check`.
+
+**Verified live**: onboarding-bypass preview. Created a real collection
+through the UI, right-click → Edit… confirmed NAME/COLOR render icon+white.
+`ProfileModal`/`ProfileContent` habits-tab checkbox and stats-tab section
+headers verified by code inspection (same already-proven pattern as prior
+entries in this lens) rather than re-screenshotted individually.
+`npx eslint src/views/LibraryView.jsx src/components/SideNav.jsx
+src/components/ProfileContent.jsx --no-cache`: 17 problems across the two
+larger files, all pre-existing and none in the edited regions;
+`ProfileContent.jsx` clean. `npx vite build` green.
+
+## A140. `Calendar.jsx` — unicode arrows fixed, `EventModal`'s "All day" goes white
+
+Continues A136-A139. `MonthYearPicker`'s year-stepper buttons
+(`src/components/Calendar.jsx:346,351`) used literal `‹`/`›` characters —
+craft-floor's banned unicode-as-icon pattern, missed by Pass 5 (A108),
+which audited this file for other bugs but not this one specifically.
+Replaced with `lucide-react`'s `ChevronLeft`/`ChevronRight`.
+
+`EventModal` (same file) turned out to already fit this lens well —
+every field row leads with an icon instead of a separate text label
+(Calendar/Clock/MapPin/RefreshCw/Palette/AlignLeft), which is the cleanest
+version of "icon conveys the field, minimum text" this sweep has found so
+far, nothing to change there. One real miss: the "All day" toggle's own
+text was `var(--textDim)` — a declaring label like any other, fixed to
+`var(--text)`. Left "Every" (in the custom-recurrence "Every [N] week(s)"
+row) dim on purpose — that's a grammatical connector inside a sentence-like
+control, not a field label.
+
+**Verified live**: onboarding-bypass preview, Calendar view. Month/year
+picker: real chevron icons render, no unicode. New-event panel (+ button):
+"All day" now white.
+`npx eslint src/components/Calendar.jsx --no-cache`: 1 pre-existing
+unrelated error (`setSelectedDay` unused, line 384). `npx vite build`
+green.
+
+## A141. `AudioPlayerView.jsx` — chapters/speed/volume/sleep-timer headers go white+icon
+
+Continues A136-A140. `AudioPlayerView.jsx` had 4 instances of the same
+dim-uppercase-section-header pattern found throughout this lens, 3 of them
+double-dimmed (`var(--textDim)` stacked with `opacity:.65`, same as
+A139's `ProfileContent` finding):
+- Chapters side panel header (~line 503) → `List` icon (already imported,
+  same icon already used on the panel's own toggle button).
+- Playback-settings dropdown's 3 section labels — "Playback Speed"
+  (→ `Gauge`), "Volume" (→ `Volume2`, matches the dropdown's own trigger
+  icon), "Sleep Timer" (→ `Moon`, matches the icon already used on the
+  utility-row "Sleep timer" chip elsewhere in the same view — reused for
+  consistency, not a new meaning).
+
+Also trimmed the audio-missing error banner body copy — was 3 sentences
+explaining the same fact three ways ("could not be loaded... too large
+for local storage... only available while the app is open... re-import to
+listen again"); condensed to 2 short sentences that keep the actual
+actionable fact (re-import) and the reason (session-only storage) without
+restating it.
+
+**Verified**: `npx eslint src/views/AudioPlayerView.jsx --no-cache` clean
+(no errors). `npx vite build` green. Not verified live — the
+onboarding-bypass sample library has no audiobook entry in this browser
+preview session (real Tauri fs needed to import one), so this was checked
+by code inspection against the same already-proven `icon+white` pattern
+used and live-verified in every prior entry in this lens. Flag for a
+`tauri:dev` spot-check when convenient.
+
+## A142. `SketchbookView.jsx` — mobile "Rename" + desktop "Canvas Background" go white
+
+Continues A136-A141. Two more of the same dim-label pattern in this file
+(already had a prior pass, A131, but that one was scoped to a real
+mobile-guard bug, not this lens): mobile settings panel's "Rename" field
+label (~line 1060) was dim with no icon — added `Type`; desktop canvas
+settings popup's "Canvas Background" section header (~line 1186) was dim
+— switched to white. No icon added there since the 4 options below it
+already use `Grip`/`AlignJustify`/`Grid2x2`/`Square` — nothing left
+unambiguous to represent "background" as a category without reusing an
+option's own icon and implying a wrong default.
+
+**Verified**: `npx eslint src/views/SketchbookView.jsx --no-cache` — 3
+pre-existing errors + 2 warnings, none in the edited lines (1060, 1186).
+`npx vite build` green. Not verified live — the desktop settings panel
+opens via the native ⌘⌥, menu command, which doesn't fire in the
+browser-preview sandbox (confirmed: dispatching the mobile-command-bridge
+event didn't open it either, wrong event name for this path) — checked by
+code inspection against the same already-live-verified pattern instead.
+
+## A143. `TabLayoutModal` (`App.jsx`) — "Open Tabs" + "Split View" headers go white
+
+Continues A136-A142. Two more dim section headers in `TabLayoutModal`
+(`src/App.jsx:176`) — "Open Tabs" and "Split View". "Open Tabs" got the
+`List` icon (already imported, unambiguous — nothing else in this modal
+uses it). "Split View" left icon-less, same reasoning as A142's "Canvas
+Background": its own two options already use `Columns2`/`Rows2`, nothing
+left to represent the category without borrowing an option's icon.
+
+**Verified**: `npx eslint src/App.jsx --no-cache` — large pre-existing
+baseline in this file (~70 errors per earlier sessions' notes, confirmed
+by scanning: 0 fall in lines 176-300, the edited region). `npx vite build`
+green. Not verified live — `tabSettingsOpen` is local `App` component
+state with no exposed global setter and no reachable trigger found in the
+browser-preview session (its only entry point, `TabOverview`'s
+"onOpenLayout", wasn't locatable through the visible UI in the time spent)
+— checked by code inspection against the same already-proven pattern.
+Flag for a live click-through when convenient.
+
+## A144. App-wide sweep — remaining dim section headers + 4 more unicode-glyph bugs
+
+Continues A136-A143. Ran a full-repo grep for the
+`textTransform:uppercase` + `color:var(--textDim)` combination (the
+signature of every dim-header finding in this lens so far) across every
+view/component file, to close out the pattern systematically instead of
+file-by-file guessing. Found and fixed real section headers (dim → white,
+icon added where one unambiguous option existed) in:
+
+- **`LibraryView.jsx`**: `SearchDropdown`'s 5 category headers (Reader
+  Profiling, Dev Commands, Due today, Overdue, Notes tagged {term}) —
+  double-dimmed like several prior findings; "Sub-collections" header in
+  the collection detail view.
+- **`SideNav.jsx`**: a second edit-modal (`SideEditModal` — book/audio/
+  notebook/sketchbook editor at line ~1218, distinct from `EditItemModal`
+  and `CollectionEditModal` already fixed) — Title/Author/Cover Image/
+  Cover Color, same bug, same fix (`Type`/`User`/`ImagePlus`/`Palette`).
+- **`GraphView.jsx`** + **`GraphView3D.jsx`**: node-detail panel's "Orbits
+  around"/"Orbited by"/"Collection" (mirrored implementations, 2D already
+  had an `Orbit` icon so kept it, 3D has none so left icon-less like the
+  other reused-many-places headers in this lens) + GraphView's "Top N
+  Tags" heatmap header + GraphView3D's generic `SettingsSection` header
+  (reused ~10 places, no single icon fits, same call as A142/A143).
+- **`NotebookView.jsx`**: slash-command dropdown's category title, the
+  version-`History` panel header (→ `Clock`), and the Backlinks & Tags
+  panel's "Search by Tag"/"Connections" headers.
+- **`ReaderView.jsx`**: search-results and highlights list group labels
+  (the chapter-name caption above each group — a declaring group header,
+  not a value caption) + the word-lookup popup's "Definition in {lang}"
+  header.
+- **`ProfileContent.jsx`**: "Daily Activity — Last N Days" header (the
+  per-stat tooltip title at line 137 stayed dim on purpose — that one's a
+  value caption, same bucket as `ProfileStatCard`, not a section header).
+- **`NoteCollabPanel.jsx`**: "Live Share" panel header → `Users` icon.
+- **`src/collab/GuestApp.jsx`**: "Connected" header — color only, no icon
+  (this file has zero lucide imports, a deliberately separate minimal
+  design language for the guest-facing build; not introducing a new
+  dependency pattern into it for one label).
+- **`FlashcardView.jsx`**: inline "Streak" label next to the weekly-streak
+  dot row — promoted to white since neither it nor the `{streak}d` value
+  next to it had any white anchor at all (unlike `ProfileStatCard`'s
+  big-white-number-plus-dim-caption pattern).
+
+Also found and fixed **4 more unicode-glyph-as-icon instances** while in
+these files (same craft-floor-banned pattern as A140's calendar-arrows
+fix):
+- `LibraryView.jsx`'s `/perf` search-command rows: `▶`/`■` → `Play`/
+  `Square` (kept the genuine `📊` emoji row alone — real emoji, not a
+  substitute for a missing icon, same distinction made for other rows in
+  this dropdown already).
+- `NotebookView.jsx`'s tag-search clear button: `✕` → `X`.
+- `ProfileContent.jsx`'s review-tab day-insight tooltip: `▲`/`▼` →
+  `TrendingUp`/`TrendingDown` (the `tip.sub` field only ever held a plain
+  string before; the tooltip already renders it inside a `display:flex,
+  gap:4` container, so passing a JSX fragment instead needed no layout
+  changes).
+
+**Verified**: `npx eslint` across all 10 touched files — 70 combined
+problems, all confirmed pre-existing/unrelated (checked each file's error
+line numbers against the actual edited regions). `npx vite build` green.
+Live-verified reachable spots via the onboarding-bypass preview (search
+dropdown, sidebar edit modal from A139 already covers `SideEditModal`'s
+sibling pattern); Graph/GraphView3D/NotebookView backlinks/ReaderView
+spots checked by code inspection — either not reachable with the sample
+data (no linked nodes) or not worth the extra click-path time given the
+identical, already-live-proven pattern.
+
+## A145. Calendar event chips — full color fill instead of side-tab border
+
+Flagged by impeccable's post-edit hook on `Calendar.jsx` (side-tab finding,
+line 17) after A144 touched this file. The month-grid and all-day-strip
+event chips (`eventChip()` helper, used at both render sites) used a 3px
+colored left border — the banned side-tab pattern this whole project has
+been removing elsewhere (kanban card A110, etc.). Asked the user whether
+this specific instance was a real hit or a false positive (compact
+calendar chips are a common real-world convention at this size) — user
+said the chip should just be the event's color, not bordered. Changed
+`eventChip()` from `background: 18%-mix + borderLeft: 3px solid` to a
+stronger `background: 32%-mix` fill with no border, bumped text contrast
+to 78%-mix to stay readable against the deeper fill. Padding symmetrized
+(`1px 4px 1px 5px` → `1px 5px`) now that there's no border eating the
+left edge.
+
+A second same-session hook finding on `ProfileContent.jsx` (layout-
+transition on the review-tab bar chart's `height`) was reviewed and left
+alone — the animated `height` there is the actual chart data value, not a
+decorative panel reveal; converting to a transform-based bar chart is a
+legitimate future improvement but unrelated to this session's popup-lens
+work, not silently rewritten.
+
+**Verified live**: onboarding-bypass preview, injected a real test event
+into the store, confirmed the month-grid chip renders as a solid tinted
+purple pill with no left-edge stripe. `npx eslint src/components/
+Calendar.jsx --no-cache`: 1 pre-existing unrelated error (`setSelectedDay`,
+line 385). `npx vite build` green.
+
+## A146. Collection picker opaque + right-click edit menu; book/audio import now files into the open collection
+
+Three user-reported issues on the sidebar footer `CollectionSwitcher`
+popup and collection membership.
+
+**1. Picker too transparent.** `color-mix(in srgb, var(--surfaceAlt) 78%,
+transparent)` + backdrop-blur let the collection cards stacked behind it
+bleed through hard (screenshotted on light theme — readable as almost see-
+through). Switched to a solid `var(--surfaceAlt)` background + `1px solid
+var(--border)` + a real drop shadow, matching how the light-theme opaque
+surfaces read elsewhere in the app. Dropped the backdrop-blur entirely —
+it was the actual transparency culprit, not the color-mix alpha.
+
+**2. Real bug: items created while inside a collection weren't joining
+it.** The three inline-create paths (`onNewNotebook`/`onNewSketchbook`/
+`onNewFlashcardDeck` in `AddPopup`'s callbacks) already called
+`addToCollection(activeCollectionId, id)` correctly — traced those first
+and found them fine. The actual gap was file-based import: `handleBookFiles`,
+`handleAudioImport` (both branches — single file and multi-file-folder),
+and the `open-file` event handler (native "Open File…" command) all called
+`addBook(book)` and stopped — never checked `activeCollectionId` at all.
+Fixed all three to call `addToCollection` + `persistCollections()` when a
+collection is open, same as the already-correct inline-create paths. The
+`open-file` handler lives inside a `useEffect` registered once (stable
+`addBook`/`persistLibrary` deps, not re-run on `activeCollectionId`
+changes) — fixed via `useAppStore.getState()` inside the handler instead
+of a closed-over prop, so it can't go stale after the user switches
+collections mid-session.
+
+**3. "Collections" header text removed** (user: cut it) — the switcher
+popup's rows already show a checkmark + accent highlight for the active
+one, no header needed to explain what the list is. **Added a right-click
+context menu** to each row (Edit Collection…/Delete, reusing the existing
+`ContextMenu` + `CollectionEditModal` components, same pattern as the
+sidebar tree's own collection rows) — previously the switcher was
+click-to-switch only, with no way to rename/recolor/re-icon or delete a
+collection from this popup. Deleting the currently-active collection
+switches back to Home first so the switcher doesn't point at a dangling id.
+
+**Verified live**: onboarding-bypass preview. Created a real collection,
+switched into it, created a notebook via the empty-state "+" → right-click
+→ Notebook — landed in the collection's `items` immediately (confirmed via
+store inspection and the sidebar tree). Switcher popup: solid background
+confirmed, no header text, right-click a row opens Edit/Delete, Edit opens
+the real `CollectionEditModal`. Book/audio-import fix verified by code
+inspection (native file-picker dialogs aren't drivable in this sandbox) —
+same `addToCollection` call already proven live for the notebook path.
+`npx eslint src/views/LibraryView.jsx src/components/SideNav.jsx
+--no-cache`: pre-existing baseline only, nothing in the edited regions.
+`npx vite build` green.
+
+## A147. Every no-scrim popup's transparency fixed, not just `CollectionSwitcher`
+
+Follow-up to A146 — user pointed out the bulk-select toolbar's own "Add to
+Collection" popup (`src/views/LibraryView.jsx` ~3452, distinct from the
+`ContextMenu`-based one already fixed) was still transparent, same bug
+A146 fixed on `CollectionSwitcher`. Went back and grepped every
+`78%, transparent` + `backdropFilter: blur(14px)` site in `LibraryView.jsx`
+and `SideNav.jsx` (12 total) and checked each one's positioning — the bug
+is specific to popups with **no dark scrim behind them**
+(`position:absolute`, anchored inline over other content); the
+`position:fixed inset:0 background:rgba(0,0,0,0.55)` modals were never
+actually broken, since a real dark overlay makes the blur read as intended
+glass instead of a hole into whatever's behind it.
+
+Fixed 4 more instances of the same no-scrim bug, all in `LibraryView.jsx`:
+- Bulk-select "Add to Collection" popup (the one flagged) — solid
+  `var(--surfaceAlt)` + border + shadow, blur dropped.
+- Library toolbar's type-filter dropdown (Books/Audiobooks/Notebooks/…) —
+  same fix. Also caught a unicode `✓` in its active-row indicator →
+  `lucide-react`'s `Check`.
+- Library toolbar's sort dropdown — same fix, same unicode `✓` → `Check`
+  swap in its "manual" sort indicator.
+- Kanban board's inline column-color picker — same fix.
+
+`SideNav.jsx`'s 3 remaining `78%/blur` sites were checked and left alone —
+all are real `position:fixed inset:0` modals with a proper dark scrim,
+not the bug pattern.
+
+**Verified live**: onboarding-bypass preview. Cmd-selected 2 library
+items → bulk bar → "Add to Collection" — popup renders fully opaque, no
+bleed-through from the cards behind it, "+ New Collection" option clean.
+`npx eslint src/views/LibraryView.jsx --no-cache`: pre-existing baseline
+only, nothing in the 4 edited regions. `npx vite build` green.

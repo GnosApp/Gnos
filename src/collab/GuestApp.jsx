@@ -40,7 +40,7 @@ import { usePeer, useAccessControl } from '@/lib/collab/engine'
 import { Editor, RelayedEditor } from '@/lib/collab/CollabEditor'
 import { openSearchPanel } from '@codemirror/search'
 import { PALETTE, AVATAR_ICONS } from '@/lib/collab/ids'
-import { renderMarkdown, hydrateMathNodes, hydrateDiagrams } from '@/lib/notebookEditor'
+import { renderMarkdown, hydrateMathNodes, hydrateDiagrams, hydrateFoldArrows } from '@/lib/notebookEditor'
 
 // Light/dark toggle (issue: guest page was dark-only, no switcher at all).
 // Values match src/lib/themes.js's own BUILT_IN_THEMES.light/.dark — same
@@ -255,7 +255,7 @@ function UsersModal({ entries, userStates, myId, onClose, onLeave }) {
         background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10,
         boxShadow: '0 12px 40px rgba(0,0,0,.4)', overflow: 'hidden',
       }}>
-        <div style={{ padding: '10px 12px 6px', fontSize: 10.5, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: 'var(--textDim)' }}>
+        <div style={{ padding: '10px 12px 6px', fontSize: 10.5, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: 'var(--text)' }}>
           Connected
         </div>
         <div style={{ padding: '0 6px 6px', display: 'flex', flexDirection: 'column', gap: 1, maxHeight: 220, overflowY: 'auto' }}>
@@ -489,6 +489,24 @@ function SessionEndScreen({ noteText, assets, reason }) {
  *  Y.Map), is where color/icon actually live (see usePeer). Used by
  *  UsersModal to show the same color/icon a participant picked, not just
  *  their name/role. */
+/** Reads `peer.doc.getMap('meta').get('title')` — the note title, written
+ *  by the host (NoteCollabPanel.jsx) into a plain Y.Map on the same
+ *  network-bound doc `accessMap` already lives on. Fixes "I cannot see the
+ *  title from the non-host side" — this page had no title source at all
+ *  before NoteCollabPanel.jsx started writing one. */
+function useSharedTitle(doc) {
+  const [title, setTitle] = useState('')
+  useEffect(() => {
+    if (!doc) return
+    const meta = doc.getMap('meta')
+    const onChange = () => setTitle(meta.get('title') || '')
+    meta.observe(onChange)
+    onChange()
+    return () => meta.unobserve(onChange)
+  }, [doc])
+  return title
+}
+
 function useAwarenessUserStates(awareness) {
   const [states, setStates] = useState({})
   useEffect(() => {
@@ -509,6 +527,7 @@ function GuestSession({ room, roomKey, name, color, icon }) {
   const peer = usePeer(room, roomKey, false, name, color, { icon })
   const access = useAccessControl(peer.accessMap, peer.awareness?.clientID)
   const userStates = useAwarenessUserStates(peer.awareness)
+  const sharedTitle = useSharedTitle(peer.doc)
 
   const mine = access.mine
   const relayed = mine?.role === 'editor'
@@ -547,6 +566,22 @@ function GuestSession({ room, roomKey, name, color, icon }) {
   // Editor, mode switches unmount/remount RelayedEditor), and the toolbar
   // needs to re-render to know whether there's a view to search at all.
   const [view, setView] = useState(null)
+  // Viewers stay in Preview — they never had write access to begin with
+  // (`readOnly` below), so Live/Source only ever showed them a read-only
+  // CM6 instance; locking to Preview instead is the "stuck in preview
+  // mode" ask. Editors keep the full 3-mode cycle untouched. Computed at
+  // render time (not an effect calling `setMode`) — a role that's 'viewer'
+  // from the very first render (the common case: approved as a viewer,
+  // never anything else) would otherwise render once in `mode`'s 'live'
+  // default before an effect had a chance to correct it, and deriving
+  // state FROM another value like this belongs in render, not an effect
+  // (https://react.dev/learn/you-might-not-need-an-effect). Everything
+  // below that decides what's ON SCREEN reads `effectiveMode`; `mode`
+  // itself (the raw state) is left untouched so an editor's own toggle
+  // still round-trips normally, and a viewer who's later promoted to
+  // editor mid-session resumes wherever `mode` was left rather than
+  // snapping back to 'live'.
+  const effectiveMode = mine?.role === 'viewer' ? 'preview' : mode
   // Preview mode reads `peer.ytext.toString()` directly rather than a
   // memo keyed on the ytext OBJECT (stable, doesn't change when its
   // CONTENT does) — this tick forces a recompute on every remote/local
@@ -554,11 +589,11 @@ function GuestSession({ room, roomKey, name, color, icon }) {
   // editing-mode sessions pay nothing for it.
   const [, retick] = useReducer(x => x + 1, 0)
   useEffect(() => {
-    if (mode !== 'preview') return
+    if (effectiveMode !== 'preview') return
     const onChange = () => retick()
     peer.ytext.observe(onChange)
     return () => peer.ytext.unobserve(onChange)
-  }, [mode, peer.ytext])
+  }, [effectiveMode, peer.ytext])
   // Math (`$…$`) and mermaid diagrams render as EMPTY placeholder spans
   // straight out of `renderMarkdown` (`data-latex`/mermaid-source attributes,
   // no innerHTML) — `hydrateMathNodes`/`hydrateDiagrams` are a separate,
@@ -568,12 +603,13 @@ function GuestSession({ room, roomKey, name, color, icon }) {
   // this wasn't a hypothetical gap — math rendered as literally nothing
   // until this was added, caught live during verification.
   const previewRef = useRef(null)
-  const previewHtml = mode === 'preview' ? renderMarkdown(peer.ytext.toString(), [], [], [], [], null, assets, false) : null
+  const previewHtml = effectiveMode === 'preview' ? renderMarkdown(peer.ytext.toString(), [], [], [], [], null, assets, false) : null
   useEffect(() => {
-    if (mode !== 'preview' || !previewRef.current) return
+    if (effectiveMode !== 'preview' || !previewRef.current) return
     hydrateMathNodes(previewRef.current)
     hydrateDiagrams(previewRef.current)
-  }, [mode, previewHtml])
+    hydrateFoldArrows(previewRef.current)
+  }, [effectiveMode, previewHtml])
 
   if (!mine || mine.status === 'pending') {
     return <StatusScreen title="Waiting for approval…" body="Leave this tab open." />
@@ -621,36 +657,50 @@ function GuestSession({ room, roomKey, name, color, icon }) {
       {/* `nb-root` — scopes the ported widget CSS (guest.css's own copy of
           NotebookView.jsx's `CSS` block, PLAN_CONCURRENCY.md §18.6 "Phase D"),
           which every `.cm-*` widget class selector is written against. */}
-      {/* Top-right toolbar — search, preview toggle, theme, participants.
-          Wraps on narrow (mobile) widths instead of overflowing off-screen
-          (`flexWrap` + a `maxWidth` that yields to the viewport). */}
+      {/* Top toolbar — note title (left) + search, mode toggle, theme,
+          participants (right). Was `flexWrap:'wrap'` — on a narrow phone
+          width that meant the last one or two buttons silently dropped to a
+          2nd row, which could land under the browser's own chrome/get
+          clipped ("keep Search/view/theme/users visible" ask). `nowrap` +
+          the title taking the shrinkable space (`flex:1, minWidth:0`,
+          ellipsis) means the 4 buttons never move, only the title truncates. */}
       {/* `pointerEvents: 'none'` on the wrapper + `'auto'` back on each
-          button — this row spans the FULL width (`left:14, right:14`, not
-          just as wide as its buttons) so it can right-align and still wrap
-          on narrow screens. Without the override, that full-width box
-          would swallow every click/hover on the editor's first line
-          underneath it, even in the empty space left of the buttons —
-          caught live while testing the new remote-cursor hover (§19):
-          hovering the note's own first line silently never reached the
-          editor at all. */}
-      <div style={{ position: 'absolute', top: 14, right: 14, left: 14, zIndex: 20, display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap', pointerEvents: 'none' }}>
-        {mode !== 'preview' && (
+          button — this row spans the FULL width (`left:14, right:14`) so it
+          can lay out title+buttons across it and still not swallow clicks
+          on the editor's first line underneath, in the empty space around
+          them — caught live while testing the new remote-cursor hover
+          (§19): hovering the note's own first line silently never reached
+          the editor at all. */}
+      <div style={{ position: 'absolute', top: 14, right: 14, left: 14, zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap', pointerEvents: 'none' }}>
+        {sharedTitle && (
+          <span style={{
+            flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            fontSize: 13, fontWeight: 600, color: 'var(--text)', pointerEvents: 'auto',
+          }}>
+            {sharedTitle}
+          </span>
+        )}
+        <div style={{ display: 'flex', gap: 8, flexShrink: 0, marginLeft: 'auto' }}>
+        {effectiveMode !== 'preview' && (
           <IconButton onClick={() => view && openSearchPanel(view)} title="Find (⌘F)">
             <SearchIcon />
           </IconButton>
         )}
-        <IconButton
-          onClick={() => setMode(m => (m === 'live' ? 'source' : m === 'source' ? 'preview' : 'live'))}
-          title={mode === 'live' ? 'Source' : mode === 'source' ? 'Preview' : 'Live'}
-        >
-          {mode === 'live' ? <QuillIcon /> : mode === 'source' ? <PencilIcon /> : <EyeIcon />}
-        </IconButton>
+        {mine?.role !== 'viewer' && (
+          <IconButton
+            onClick={() => setMode(m => (m === 'live' ? 'source' : m === 'source' ? 'preview' : 'live'))}
+            title={mode === 'live' ? 'Source' : mode === 'source' ? 'Preview' : 'Live'}
+          >
+            {mode === 'live' ? <QuillIcon /> : mode === 'source' ? <PencilIcon /> : <EyeIcon />}
+          </IconButton>
+        )}
         <IconButton onClick={() => setTheme(t => (t === 'light' ? 'dark' : 'light'))} title={theme === 'light' ? 'Switch to dark' : 'Switch to light'}>
           {theme === 'light' ? <MoonIcon /> : <SunIcon />}
         </IconButton>
         <IconButton onClick={() => setUsersOpen(o => !o)} title="Live participants" badge={connectedCount} active={usersOpen}>
           <UsersIcon />
         </IconButton>
+        </div>
       </div>
       {usersOpen && (
         <UsersModal
@@ -662,7 +712,7 @@ function GuestSession({ room, roomKey, name, color, icon }) {
         />
       )}
 
-      {mode === 'preview' ? (
+      {effectiveMode === 'preview' ? (
         // Real renderer now (PLAN_CONCURRENCY.md §18.7 "Phase E") — same
         // `inlineToHtml`/`renderMarkdown` NotebookView.jsx's own PDF export
         // uses, not the compact stand-in `renderMarkdown.js` was always

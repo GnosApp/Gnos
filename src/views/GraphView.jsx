@@ -6,7 +6,7 @@ import { Toggle, Slider, Select } from '@/components/Controls'
 import QuickAccess from '@/components/QuickAccess'
 import SegmentedControl from '@/components/SegmentedControl'
 import { hexLuminance, isThemeDark, DOT_BASE, DOT_RADIUS, DOT_ALPHA } from '@/lib/canvasSurface'
-import { Orbit, RotateCcw, Settings, Share2, Tag, X } from 'lucide-react'
+import { Box, Orbit, RotateCcw, Settings, Share2, Tag } from 'lucide-react'
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 const LERP_RATE    = 0.035
@@ -116,6 +116,7 @@ export default function GraphView() {
   const collections    = useAppStore(s => s.collections)
 
   const canvasRef   = useRef(null)
+  const settingsBtnRef = useRef(null)
   const containerRef = useRef(null)
 
   // All mutable simulation state lives here — no React re-renders per frame
@@ -142,7 +143,16 @@ export default function GraphView() {
     setSettings(s => ({ ...s, ...patch }))
   }
 
-  const [graphTab,     setGraphTab]     = useState('connections')
+  // Seeds from `pendingGraphTab` when set — a one-shot handoff GraphView3D.jsx
+  // writes right before navigating here off its own Tags segment, so "Tags
+  // opens the same panel from either view" lands on the Tags tab instead of
+  // always resetting to 2D. Cleared immediately so it doesn't stick around
+  // for the NEXT unrelated navigation into this view.
+  const [graphTab,     setGraphTab]     = useState(() => {
+    const pending = useAppStore.getState().pendingGraphTab
+    if (pending) { useAppStore.setState({ pendingGraphTab: null }); return pending }
+    return '2d'
+  })
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [loading,      setLoading]      = useState(true)
   const [nodeCount,    setNodeCount]    = useState(0)
@@ -1032,15 +1042,36 @@ export default function GraphView() {
           </button>
 
           {/* Settings — gear */}
-          <button onClick={() => setSettingsOpen(o => !o)} style={{ ...headerBtn(settingsOpen), padding:'0 8px' }} title="Nebuli settings">
+          <button ref={settingsBtnRef} onClick={() => setSettingsOpen(o => !o)} style={{ ...headerBtn(settingsOpen), padding:'0 8px' }} title="Nebuli settings">
             <Settings size={13} strokeWidth={1.3} />
           </button>
 
+          {/* BUG FIXED HERE ("keep the 2d/3d/tags segments visible on both
+              the 2d and 3d views, ordered 2d · 3d · tags"): this control
+              used to be [Connections · Tags · 3D], and GraphView3D.jsx's own
+              copy had only a single "back to 2D" button with no Tags option
+              at all — a guest already in 3D had no way to reach Tags short
+              of switching to 2D first. Both views now render the identical
+              3-segment set, same order, same icons/labels; GraphView3D.jsx's
+              own mirror of this block has the matching comment. */}
           <SegmentedControl
-            value={graphTab} onChange={setGraphTab}
+            value={graphTab}
+            onChange={v => {
+              // '3d' is a momentary action, not a real tab — it never
+              // becomes the selected value, it just cycles the view.
+              if (v === '3d') {
+                if (paneTabId) useAppStore.getState().updateTab?.(paneTabId, { view: 'graph3d' })
+                else navigate({ view: 'graph3d' })
+                return
+              }
+              setGraphTab(v)
+            }}
             options={[
-              { value:'connections', label:'Connections', icon:(
+              { value:'2d', label:'2D', icon:(
                 <Share2 size={14} strokeWidth={1.4} />
+              )},
+              { value:'3d', label:'Switch to 3D graph', icon:(
+                <Box size={14} strokeWidth={1.4} />
               )},
               { value:'tags', label:'Tags', icon:(
                 <Tag size={14} strokeWidth={1.4} />
@@ -1073,7 +1104,7 @@ export default function GraphView() {
         {graphTab === 'tags' && !loading && (
           <div style={{ position:'absolute', inset:0, overflow:'auto' }}>
             <TagsHeatmap tagFrequencies={tagFrequencies}
-              onTagClick={tag => { setFilterTags(new Set([tag])); setGraphTab('connections') }} />
+              onTagClick={tag => { setFilterTags(new Set([tag])); setGraphTab('2d') }} />
           </div>
         )}
 
@@ -1116,7 +1147,7 @@ export default function GraphView() {
               />
             ) : settings.showLegend ? (
               <div style={{
-                background:'var(--surface)', border:'1px solid var(--border)',
+                background:'var(--surface)', border:'none',
                 borderRadius:10, padding:'8px 12px', display:'flex', gap:10,
                 flexWrap:'wrap', pointerEvents:'none',
               }}>
@@ -1151,6 +1182,7 @@ export default function GraphView() {
             settings={settings}
             onChange={applySettings}
             onClose={() => setSettingsOpen(false)}
+            excludeRef={settingsBtnRef}
             filterTypes={filterTypes}
             filterCollection={filterCollection}
             filterTags={filterTags}
@@ -1179,21 +1211,36 @@ export default function GraphView() {
 
 // ── Settings panel ─────────────────────────────────────────────────────────────
 function NebuliSettings({
-  settings, onChange, onClose,
+  settings, onChange, onClose, excludeRef,
   filterTypes, filterCollection, filterTags, filterSearch, filterLinked,
   allTags, collections,
   onToggleType, onToggleTag, onSetCollection, onSetSearch, onSetLinked, onClearFilters,
 }) {
   const hasActiveFilters = filterTypes.size < ALL_TYPES.length || filterCollection || filterTags.size > 0 || filterSearch.trim() || filterLinked !== 'all'
+
+  // Click-away closes the panel (the gear button that opened it toggles its
+  // own way, so it's excluded from the outside-click check).
+  const panelRef = useRef(null)
+  useEffect(() => {
+    const h = e => {
+      if (panelRef.current?.contains(e.target)) return
+      if (excludeRef?.current?.contains(e.target)) return
+      onClose?.()
+    }
+    document.addEventListener('mousedown', h)
+    return () => document.removeEventListener('mousedown', h)
+  }, [onClose, excludeRef])
+
   return (
-    <div style={{
+    <div ref={panelRef} style={{
       position: 'absolute', top: 0, right: 0, bottom: 0,
       width: 272,
-      background: 'var(--surface)',
-      borderLeft: '1px solid var(--border)',
+      background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+      backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+      border: 'none', borderRight: 'none',
+      borderRadius: '14px 0 0 14px',
       display: 'flex', flexDirection: 'column',
       zIndex: 20,
-      boxShadow: '-8px 0 24px rgba(0,0,0,0.22)',
     }}>
       {/* Panel header */}
       <div style={{
@@ -1203,12 +1250,6 @@ function NebuliSettings({
         <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)', letterSpacing: '0.03em' }}>
           Nebuli Settings
         </span>
-        <button onClick={onClose} style={{
-          background: 'none', border: 'none', cursor: 'pointer', color: 'var(--textDim)',
-          padding: 4, borderRadius: 5, display: 'flex', alignItems: 'center',
-        }}>
-          <X size={12} strokeWidth={1.6} />
-        </button>
       </div>
 
       {/* Scrollable body */}
@@ -1517,12 +1558,26 @@ function NodeInfoPanel({ node, allNodes, onOpen, onUnpin, onClose }) {
   const childNodes  = node.children.map(id => nodeMap.get(id)).filter(Boolean)
   const isPinned    = nodeMap.get(node.id)?.pinned ?? false
 
+  // Click-away closes the panel. The graph canvas manages its own
+  // click/deselect logic already, so clicks on it are left alone here.
+  const panelRef = useRef(null)
+  useEffect(() => {
+    const h = e => {
+      if (panelRef.current?.contains(e.target)) return
+      if (e.target.closest?.('canvas')) return
+      onClose?.()
+    }
+    document.addEventListener('mousedown', h)
+    return () => document.removeEventListener('mousedown', h)
+  }, [onClose])
+
   return (
-    <div style={{
-      background: 'var(--surface)', border: `1.5px solid ${color}44`,
+    <div ref={panelRef} style={{
+      background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+      backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+      border: 'none',
       borderRadius: 14, padding: '14px 16px',
       width: 260,
-      boxShadow: `0 8px 32px rgba(0,0,0,0.28), 0 0 0 1px ${color}22`,
       zIndex: 30,
       animation: 'fadeUp 0.18s ease-out both',
     }}>
@@ -1533,7 +1588,6 @@ function NodeInfoPanel({ node, allNodes, onOpen, onUnpin, onClose }) {
         <div style={{
           width: 10, height: 10, borderRadius: '50%', background: color,
           marginTop: 3, flexShrink: 0,
-          boxShadow: `0 0 8px ${color}88`,
         }} />
         <div style={{ flex:1, minWidth:0 }}>
           <div style={{ fontSize:13, fontWeight:700, color:'var(--text)', lineHeight:1.3, wordBreak:'break-word' }}>
@@ -1543,13 +1597,6 @@ function NodeInfoPanel({ node, allNodes, onOpen, onUnpin, onClose }) {
             {typeLabel} · {totalConns} connection{totalConns !== 1 ? 's' : ''}
           </div>
         </div>
-        <button onClick={onClose} style={{
-          background:'none', border:'none', cursor:'pointer',
-          color:'var(--textDim)', padding:2, borderRadius:4, flexShrink:0,
-          display:'flex', alignItems:'center',
-        }}>
-          <X size={11} strokeWidth={1.5} />
-        </button>
       </div>
 
       {/* Orbital relationships */}
@@ -1560,7 +1607,7 @@ function NodeInfoPanel({ node, allNodes, onOpen, onUnpin, onClose }) {
           <div>
             <div style={{ display:'flex', alignItems:'center', gap:5, marginBottom:5 }}>
               <Orbit size={10} strokeWidth={1.2} color={color} style={{ flexShrink: 0 }} />
-              <span style={{ fontSize:9, fontWeight:700, color:'var(--textDim)', textTransform:'uppercase', letterSpacing:'0.08em' }}>
+              <span style={{ fontSize:9, fontWeight:700, color:'var(--text)', textTransform:'uppercase', letterSpacing:'0.08em' }}>
                 Orbits around
               </span>
             </div>
@@ -1578,7 +1625,7 @@ function NodeInfoPanel({ node, allNodes, onOpen, onUnpin, onClose }) {
           <div>
             <div style={{ display:'flex', alignItems:'center', gap:5, marginBottom:5 }}>
               <Orbit size={10} strokeWidth={1.2} color={color} style={{ flexShrink: 0, transform: 'scaleX(-1)' }} />
-              <span style={{ fontSize:9, fontWeight:700, color:'var(--textDim)', textTransform:'uppercase', letterSpacing:'0.08em' }}>
+              <span style={{ fontSize:9, fontWeight:700, color:'var(--text)', textTransform:'uppercase', letterSpacing:'0.08em' }}>
                 Orbited by
               </span>
             </div>
@@ -1594,7 +1641,7 @@ function NodeInfoPanel({ node, allNodes, onOpen, onUnpin, onClose }) {
         {/* Stray / unlinked */}
         {parentNodes.length === 0 && childNodes.length === 0 && (
           <div style={{ fontSize:11, color:'var(--textDim)', fontStyle:'italic' }}>
-            Unlinked — drifting in the {TYPE_LABELS[node.type]} cluster
+            Unlinked
           </div>
         )}
 
@@ -1634,10 +1681,6 @@ function NodeInfoPanel({ node, allNodes, onOpen, onUnpin, onClose }) {
             Unpin
           </button>
         )}
-      </div>
-
-      <div style={{ fontSize:9, color:'var(--textDim)', textAlign:'center', marginTop:7 }}>
-        Click node again to open · Drag to pin · Esc to dismiss
       </div>
     </div>
   )
@@ -1729,7 +1772,7 @@ function TagsHeatmap({ tagFrequencies, onTagClick }) {
       {/* Bar chart for top 20 */}
       {entries.length > 1 && (
         <div style={{ marginTop: 8 }}>
-          <div style={{ fontSize:10, fontWeight:700, color:'var(--textDim)', textTransform:'uppercase', letterSpacing:'0.07em', marginBottom:10 }}>
+          <div style={{ fontSize:10, fontWeight:700, color:'var(--text)', textTransform:'uppercase', letterSpacing:'0.07em', marginBottom:10 }}>
             Top {Math.min(entries.length, 20)} Tags
           </div>
           <div style={{ display:'flex', flexDirection:'column', gap:5 }}>

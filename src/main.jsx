@@ -32,6 +32,8 @@ async function mount() {
     ({ default: Root } = await import('@/views/SettingsWindowView'))
   } else if (windowLabel === 'profile') {
     ({ default: Root } = await import('@/views/ProfileWindowView'))
+  } else if (windowLabel === 'quickview') {
+    ({ default: Root } = await import('@/views/QuickViewWindow'))
   } else {
     // Excalidraw styles are only needed by the main app's sketchbook view.
     await import('@excalidraw/excalidraw/index.css')

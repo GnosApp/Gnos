@@ -2,7 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- `maximum-scale=1, user-scalable=no` locks out mobile pinch-zoom —
+         matches index.html's own fix, same root cause here: a guest
+         pinching (even briefly/accidentally) leaves the viewport wider than
+         the layout, reading as an unwanted horizontal scroll until the zoom
+         resets. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Gnos — Live Share</title>
     <!-- Inline, not /book.svg (that path doesn't exist anywhere in the repo —
          a pre-existing broken reference in the main app's own index.html;

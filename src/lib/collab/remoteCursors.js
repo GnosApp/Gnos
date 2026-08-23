@@ -40,16 +40,22 @@ function iconSvg(id) {
 }
 
 class RemoteCaretWidget extends WidgetType {
-  constructor(color, name, icon) {
+  constructor(color, name, icon, idle) {
     super()
     this.color = color
     this.name = name
     this.icon = icon || 'user' // lucide 'user' glyph — the agreed default when a peer never picked one
+    // `idle` — true once this peer's cursor has sat still past IDLE_MS (see
+    // RemoteCursorsPluginValue). Drives the `.gnos-rc-idle` class below,
+    // which shows the tag WITHOUT hover — "whenever a user isn't typing
+    // display their tag above their caret." Hover still works as a manual
+    // override for a peer who's actively moving (not idle).
+    this.idle = idle
   }
 
   toDOM() {
     const wrap = document.createElement('span')
-    wrap.className = 'gnos-rc'
+    wrap.className = 'gnos-rc' + (this.idle ? ' gnos-rc-idle' : '')
     wrap.style.setProperty('--rc-color', this.color)
     // Plain colored caret line, not a pointer-arrow glyph — matches the
     // local cursor's own `.cm-cursor` look (CollabEditor.jsx's
@@ -66,10 +72,22 @@ class RemoteCaretWidget extends WidgetType {
     nameEl.textContent = this.name // textContent, not innerHTML — name is guest-typed free text
     tag.appendChild(nameEl)
     wrap.append(caret, tag)
+    // Mobile has no `:hover` at all — "caret isn't selectable to view users
+    // on mobile" was this: a peer mid-typing (not idle) had literally no
+    // way to reveal their tag on a touch device. Tapping the caret toggles
+    // the same reveal hover already drives, via a plain class rather than
+    // relying on `:hover`/`:active` (touch browsers fire those
+    // inconsistently, some not at all without a click handler present).
+    // `stopPropagation` so the tap doesn't also land on the editor
+    // underneath and move the LOCAL caret to wherever this remote one is.
+    wrap.addEventListener('pointerdown', e => {
+      e.stopPropagation()
+      wrap.classList.toggle('gnos-rc-tapped')
+    })
     return wrap
   }
 
-  eq(other) { return other.color === this.color && other.name === this.name && other.icon === this.icon }
+  eq(other) { return other.color === this.color && other.name === this.name && other.icon === this.icon && other.idle === this.idle }
   updateDOM() { return false } // identity changed → eq() already false → CM6 fully remounts via toDOM()
   get estimatedHeight() { return -1 }
   ignoreEvent() { return true }
@@ -157,6 +175,11 @@ export function remoteCursorsTheme() {
     // `.gnos-rc` itself (not just `.gnos-rc-caret`) means once the tag is
     // showing, moving onto IT doesn't instantly hide itself.
     '.gnos-rc:hover .gnos-rc-tag': { opacity: '1', transform: 'none' },
+    // Idle (not typing) — shown WITHOUT hover, per-peer, driven by the
+    // `.gnos-rc-idle` class the plugin below toggles on a timer. Mobile tap
+    // (`.gnos-rc-tapped`, set in RemoteCaretWidget's own pointerdown
+    // listener) gets the identical reveal, since mobile has no hover at all.
+    '.gnos-rc-idle .gnos-rc-tag, .gnos-rc-tapped .gnos-rc-tag': { opacity: '1', transform: 'none' },
   })
 }
 
@@ -166,6 +189,14 @@ export function remoteCursorsTheme() {
 export const remoteCursorsFacet = Facet.define({ combine: inputs => inputs[inputs.length - 1] })
 
 const localCursorAnnotation = Annotation.define()
+
+// How long a peer's cursor has to sit at the same document position before
+// they read as "idle" (not typing) and their tag shows without a hover.
+// 1.4s — long enough that a normal typing cadence (a cursor moving on
+// basically every keystroke) never flickers idle between characters, short
+// enough that a genuine pause reads as idle quickly, not after a
+// suspicious-feeling delay.
+const IDLE_MS = 1400
 
 class RemoteCursorsPluginValue {
   constructor(view) {
@@ -179,9 +210,25 @@ class RemoteCursorsPluginValue {
     this._awareness = awareness
     this._awareness.on('change', this._listener)
     this.decorations = Decoration.none
+    // clientId → { pos, lastMoveTs } — last known head position and when it
+    // last CHANGED (not last seen), so idle time is measured from the last
+    // real cursor movement, not from every awareness tick (awareness fires
+    // on plenty of things that aren't a cursor move). No dedicated Yjs/CM6
+    // signal exists for "this peer is idle" — cursor-position stillness is
+    // the only per-peer proxy available (see this file's own header: even
+    // proposal application itself has no per-sender doc-update origin).
+    this._lastMove = new Map()
+    // Nothing else re-triggers `update()` once a peer simply stops moving —
+    // dispatching this no-op annotation on a timer is what lets an idle
+    // transition actually show up without requiring the peer (or anyone) to
+    // type again first.
+    this._view = view
+    this._idleTimer = setInterval(() => {
+      view.dispatch({ annotations: [localCursorAnnotation.of([])] })
+    }, 400)
   }
 
-  destroy() { this._awareness.off('change', this._listener) }
+  destroy() { this._awareness.off('change', this._listener); clearInterval(this._idleTimer) }
 
   update(update) {
     const { ytext, awareness } = update.view.state.facet(remoteCursorsFacet)
@@ -233,15 +280,32 @@ class RemoteCursorsPluginValue {
           }),
         })
       }
+      // Idle bookkeeping — a peer whose head position hasn't moved since we
+      // last saw them is idle once IDLE_MS has elapsed since it stopped
+      // moving (not since we started watching them).
+      const now = Date.now()
+      const prev = this._lastMove.get(clientId)
+      if (!prev || prev.pos !== head.index) {
+        this._lastMove.set(clientId, { pos: head.index, lastMoveTs: now })
+      }
+      const moveInfo = this._lastMove.get(clientId)
+      const idle = now - moveInfo.lastMoveTs >= IDLE_MS
+
       decorations.push({
         from: head.index, to: head.index,
         value: Decoration.widget({
           side: head.index - anchor.index > 0 ? -1 : 1,
           block: false,
-          widget: new RemoteCaretWidget(color, name, icon),
+          widget: new RemoteCaretWidget(color, name, icon, idle),
         }),
       })
     })
+    // Drop bookkeeping for peers no longer present, so a rejoining peer
+    // (new clientId, awareness resets per-connection — see engine.js's own
+    // "awareness is NOT stable across remounts" comment) doesn't inherit a
+    // stale entry, and this Map doesn't grow unbounded over a long session.
+    const present = new Set(awareness.getStates().keys())
+    for (const id of this._lastMove.keys()) if (!present.has(id)) this._lastMove.delete(id)
     this.decorations = Decoration.set(decorations, true)
   }
 }

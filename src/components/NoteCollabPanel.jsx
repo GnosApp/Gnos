@@ -23,10 +23,11 @@
 // transactions, which the existing autosave/updateListener pipeline already
 // handles — nothing new needed on the save side.
 import { useEffect, useMemo, useState } from 'react'
-import { X, Copy, Check, RotateCcw, Users } from 'lucide-react'
-import { randomKey, randomRoomId, PALETTE } from '@/lib/collab/ids'
+import { Copy, Check, RotateCcw, Users } from 'lucide-react'
+import { randomKey, randomRoomId } from '@/lib/collab/ids'
 import { usePeer, useAccessControl, useCanonicalDoc, useHostRelay } from '@/lib/collab/engine'
 import { collectNoteAssets, publishAssets } from '@/lib/collab/hostAssets'
+import useAppStore from '@/store/useAppStore'
 
 const TITLEBAR_H = 34 // see NotebookView.jsx's own NB_TITLEBAR_H comment — duplicated on purpose, importing back would be circular
 
@@ -78,14 +79,20 @@ export default function NoteCollabPanel({ notebookId, noteTitle, notebookDir, se
   // here (unlike the harness): the link is generated for copying, not for
   // this window's own navigation.
   const [{ room, key }] = useState(() => ({ room: randomRoomId('gnos-note'), key: randomKey() }))
-  const [name] = useState(() => {
-    try { return localStorage.getItem('gnos-collab-name') || 'Host' } catch { return 'Host' }
-  })
+  // Identity now comes from Settings → General → Profile (username/
+  // collabColor/collabIcon), not a localStorage key nothing ever wrote to
+  // (that key was dead — `gnos-collab-name` had no writer anywhere in the
+  // codebase, so this always silently fell back to the literal string
+  // 'Host', and color was hardcoded to PALETTE[0] with no icon at all —
+  // the "can't pick my color/icon" gap this fixes).
+  const name = useAppStore(s => s.username) || 'Host'
+  const color = useAppStore(s => s.collabColor) || '#3b82f6'
+  const icon = useAppStore(s => s.collabIcon) || 'user'
   // join.getgnos.com is the real, live deploy (PLAN_CONCURRENCY.md §6.11) —
   // its own Cloudflare Workers project, independent of gnos-landing.
   const shareUrl = useMemo(() => `https://join.getgnos.com/join/${room}#key=${key}`, [room, key])
 
-  const peer = usePeer(room, key, true, name, PALETTE[0])
+  const peer = usePeer(room, key, true, name, color, { icon })
   const access = useAccessControl(peer.accessMap, peer.awareness?.clientID)
   const { canonicalDoc, canonicalText } = useCanonicalDoc(true, peer.doc, seedText)
   useHostRelay(true, canonicalDoc, peer.awareness, peer.accessMap)
@@ -112,6 +119,17 @@ export default function NoteCollabPanel({ notebookId, noteTitle, notebookDir, se
     return () => { cancelled = true; canonicalText.unobserve(onChange); clearTimeout(timer) }
   }, [canonicalText, peer.doc, notebookDir])
 
+  // Title, for the guest side to render — a plain Y.Map on the same
+  // network-bound `peer.doc` GuestApp.jsx's own `usePeer` call connects to,
+  // same sync mechanism `accessMap` already uses (both are just maps on
+  // that one shared doc). Fixes "I cannot see the title from the non-host
+  // side" — GuestApp.jsx never had ANY source for a title before this;
+  // `noteTitle` was a prop that stopped at NoteCollabPanel's own boundary.
+  useEffect(() => {
+    if (!peer.doc) return
+    peer.doc.getMap('meta').set('title', noteTitle || '')
+  }, [peer.doc, noteTitle])
+
   const [copied, setCopied] = useState(false)
   const copyLink = () => {
     navigator.clipboard?.writeText(shareUrl).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) })
@@ -137,12 +155,26 @@ export default function NoteCollabPanel({ notebookId, noteTitle, notebookDir, se
 
   const rotateKey = () => {
     if (!confirm('Rotate the room key? The current link — including any copies already sent — stops working, and everyone connected is disconnected.')) return
-    // Simplest correct "kick everyone": end this session outright. The
-    // caller (NotebookView) re-mounts a fresh NoteCollabPanel with a new
-    // room/key on the next "Start Live Share" click — no in-place identity
-    // to preserve, unlike the harness's URL-driven room (there's no address
-    // bar link here to keep pointing at the old room anyway).
-    onClose?.(true)
+    // BUG FIXED HERE ("non-hosts never see the room closed"): this used to
+    // call onClose?.(true) straight away, which unmounts this component and
+    // — via usePeer's own cleanup — tears down the WebRTC connection with
+    // no signal ever sent. Every guest's `accessMap` row stayed 'approved'
+    // forever (nothing writes 'denied' unless the host explicitly kicks
+    // that one guest via GuestRow), so GuestApp.jsx's SessionEndScreen only
+    // ever fired if a guest manually clicked "Leave the room" — the host
+    // ending the session produced no visible change at all on the guest's
+    // screen, just a connection that silently stopped syncing.
+    //
+    // Fix: write 'denied' to every non-host row FIRST, over the still-live
+    // connection, then give it a moment to actually broadcast over WebRTC
+    // before tearing the provider down — `accessMap.set` is a Yjs
+    // transaction, sent async over the wire, not something `onClose?.(true)`
+    // (which unmounts synchronously) can be trusted to precede.
+    for (const [id, entry] of Object.entries(access.entries)) {
+      if (entry.role === 'host') continue
+      access.deny(id)
+    }
+    setTimeout(() => onClose?.(true), 400)
   }
 
   if (!visible) return null
@@ -152,21 +184,17 @@ export default function NoteCollabPanel({ notebookId, noteTitle, notebookDir, se
       <div onClick={() => onClose?.()} style={{ position: 'fixed', inset: 0, zIndex: 1099 }} />
       <aside style={{
         position: 'fixed', right: 8, top: TITLEBAR_H + 6, bottom: 8, width: 340, maxWidth: '92vw', zIndex: 1100,
-        background: 'var(--surface)', border: '1px solid var(--borderSubtle)',
-        borderRadius: 12, boxShadow: '-8px 0 32px rgba(0,0,0,0.22)',
+        background: 'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
+        backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
+        border: 'none',
+        borderRadius: 12,
         display: 'flex', flexDirection: 'column', overflow: 'hidden',
         animation: 'nbh-in .18s cubic-bezier(.16,1,.3,1)',
       }}>
         <div style={{ padding: '11px 12px 4px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-          <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--textDim)' }}>
-            Live Share
+          <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 700, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--text)' }}>
+            <Users size={11} strokeWidth={2} />Live Share
           </span>
-          <button onClick={() => onClose?.()} title="Close panel (session keeps running)" style={{
-            width: 20, height: 20, padding: 0, border: 'none', background: 'none',
-            color: 'var(--textDim)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>
-            <X size={13} strokeWidth={2.2} />
-          </button>
         </div>
 
         <div style={{ padding: '4px 14px 12px', display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', flex: 1, minHeight: 0 }}>
