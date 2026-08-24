@@ -1,7 +1,7 @@
 {
   "$schema": "../../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Gnos",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "identifier": "com.gnos.dev",
   "build": {
     "frontendDist": "../dist",
@@ -22,7 +22,10 @@
         "fullscreen": false,
         "decorations": true,
         "titleBarStyle": "Overlay",
-        "trafficLightPosition": { "x": 16, "y": 22 },
+        "trafficLightPosition": {
+          "x": 16,
+          "y": 22
+        },
         "dragDropEnabled": true
       }
     ],
