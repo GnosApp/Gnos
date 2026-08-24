@@ -33,8 +33,9 @@ import { snapshot as _histSnap, diffLines as _historyDiff, prune as _histPrune }
 const historySnapshot = (id, text, kind) => { _histSnap(id, text, kind).catch(() => {}) }
 const historyPrune = (id) => { _histPrune(id).catch(() => {}) }
 import { loadNotebookContent, saveNotebookContent, saveNotebookImage, getNotebookFolderPath, addReadingMinutes,
-         resolveNotebookMdPath, getNotebookMdPath, getFileMtimeMs, readNotebookMdAt, stampNotebookSynced } from '@/lib/storage'
+         getNotebookMdPath, getFileMtimeMs, readNotebookMdAt, stampNotebookSynced, saveCalendarEvents } from '@/lib/storage'
 import QuickAccess, { useTitlebarMeta } from '@/components/QuickAccess'
+import { EventModal } from '@/components/Calendar'
 import { useIsMobile } from '@/lib/useIsMobile'
 import { Slider } from '@/components/Controls'
 import { IconQuill, IconDefaults } from '@/components/icons'
@@ -43,7 +44,7 @@ import {
   renderMarkdown, hydrateMathNodes, hydrateDiagrams,
   makeTheme, makeHighlight, makeWikiDropdownPlugin, makePairInputHandler, makeSmartEnter,
   makeFormatKeys, makeGhostHintPlugin, makeTableCommand, makeSlashSource, parseDueDate,
-  makeLinkCommands, makeInlineCmdPlugin, _inlineCmdSelectedIdx,
+  makeLinkCommands, makeEventCommand, makeInlineCmdPlugin, _inlineCmdSelectedIdx,
   INLINE_COLORS, INLINE_FONTS, INLINE_SPACINGS, INLINE_SIZES, INLINE_ALIGNS, INLINE_COLUMNS,
   _getOptionCount, makeInlineCmdCloseHandler, makeLivePlugin,
   buildInitialFoldEffects,
@@ -52,7 +53,7 @@ import {
   makeSourcePlugin, MODE_META, ViewModeBtn,
 } from '@/lib/notebookEditor'
 import { listen } from '@tauri-apps/api/event'
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Clock, Eye, FileText, Image, Link2, NotebookText, Pencil, Search, Share, TriangleAlert, Users, X } from 'lucide-react'
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDown, Check, ChevronRight, Clock, Eye, FileText, GitMerge, History, Image, Link2, NotebookText, Pencil, Search, Share, TextSearch, TriangleAlert, Users, X } from 'lucide-react'
 
 // Lazy: only imports yjs/y-webrtc/y-codemirror.next (real weight) the moment
 // a user actually starts a Live Share — see NoteCollabPanel.jsx's own header
@@ -205,7 +206,7 @@ function NbShareMenu({ noteTitle, notebookTitle, contentRef, previewHtml, sharin
           background:'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
           backdropFilter:'blur(14px)', WebkitBackdropFilter:'blur(14px)',
           border:'none', borderRadius:10, overflow:'hidden',
-          minWidth:160, zIndex:9300 }}>
+          minWidth:160, zIndex:'var(--z-popover)' }}>
           {[
             sharing
               ? { label: `Live Share panel${guestCount ? ` (${guestCount} connected)` : ''}`, action: () => { setOpen(false); onOpenLiveShare?.() }, icon: <Users size={12} strokeWidth={1.6} /> }
@@ -249,8 +250,6 @@ export default function NotebookView() {
   const setPref        = useAppStore(s => s.setPref)
   const persistPreferences = useAppStore(s => s.persistPreferences)
   const setView        = useAppStore(s => s.setView)
-  const updateTab      = useAppStore(s => s.updateTab)
-  const activeTabId    = useAppStore(s => s.activeTabId)
   const library        = useAppStore(s => s.library)
   const sketchbooks    = useAppStore(s => s.sketchbooks)
   const flashcardDecks = useAppStore(s => s.flashcardDecks)
@@ -271,10 +270,12 @@ export default function NotebookView() {
   const [coverScale,  setCoverScale]  = useState(1)   // zoom factor ≥ 1
   const coverDragRef = useRef(null)
   const [coverPicker, setCoverPicker] = useState(null)
-  const pickerImgRef = useRef(null)
   const [linkPicker, setLinkPicker] = useState(null)   // { type:'file'|'web'|'video', lineFrom, lineTo }
   const [linkWebUrl, setLinkWebUrl]  = useState('')
   const linkPickRef  = useRef(null)
+  // /event quick-capture (5.9) — { title, date, startTime, lineFrom, lineTo }
+  const [eventDraft, setEventDraft] = useState(null)
+  const eventDraftRef = useRef(null)
   const [, setSaving]            = useState(false)
   const [findQ,     setFindQ]    = useState('')
   const [findCount, setFindCount]= useState(0)
@@ -385,7 +386,7 @@ export default function NotebookView() {
         })
       }
     }
-  }, [nbCacheEntry, isLoaded]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [nbCacheEntry, isLoaded])
 
   const previewHtml = useMemo(
     () => renderMarkdown(content, notebooks, library, sketchbooks, flashcardDecks, notebookDirRef.current),
@@ -616,6 +617,7 @@ export default function NotebookView() {
   }, [setView, paneTabId]) // eslint-disable-line react-hooks/exhaustive-deps
   wikiNavRef.current  = handleWikiNav
   linkPickRef.current = info => setLinkPicker(info)
+  eventDraftRef.current = info => setEventDraft(info)
   inlineCmdRef.current = inlineCmd  // kept in sync for the stable window keydown listener
 
   function createAndOpenItem(title, kind) {
@@ -753,6 +755,7 @@ export default function NotebookView() {
         // /table, /linkf, /linkw, /linkv slash commands (must be before smartEnter)
         ...safeExt('table-command', () => makeTableCommand(cm)),
         ...safeExt('link-commands', () => makeLinkCommands(cm, linkPickRef)),
+        ...safeExt('event-command', () => makeEventCommand(cm, eventDraftRef)),
         // /color, /font, /spacing, /size inline command keymap
         ...safeExt('inline-cmd', () => makeInlineCmdPlugin(cm, inlineCmdNavRef)),
         // {//} auto-close for inline-cmd spans
@@ -1211,7 +1214,7 @@ export default function NotebookView() {
       })
       .catch(console.warn)
       .finally(() => setLinkPicker(null))
-  }, [linkPicker]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [linkPicker])
 
   // ── Cover picker ──────────────────────────────────────────────────────────
   const cancelPicker = useCallback(() => {
@@ -1474,25 +1477,6 @@ export default function NotebookView() {
     window.addEventListener('gnos:mobile-nb-search-query', h)
     return () => window.removeEventListener('gnos:mobile-nb-search-query', h)
   }, [isMobile])
-
-  const handlePreviewClick = useCallback(e => {
-    const wl = e.target.closest('[data-wl-type]')
-    if (wl) handleWikiNav(wl.dataset.wlTitle, wl.dataset.wlType, wl.dataset.wlId)
-    const cb = e.target.closest('.nb-cb')
-    if (cb && previewRef.current) {
-      const ti = parseInt(cb.dataset.ti, 10)
-      const lines = contentRef.current.split('\n')
-      let taskIdx = 0
-      const newLines = lines.map(l => {
-        if (!/^\s*[-*+]\s\[[ xX]\]/.test(l)) return l
-        if (taskIdx++ !== ti) return l
-        return /\[[xX]\]/.test(l) ? l.replace(/\[[xX]\]/, '[ ]') : l.replace(/\[ \]/, '[x]')
-      })
-      const newContent = newLines.join('\n')
-      contentRef.current = newContent; setContent(newContent)
-      scheduleSave(newContent)
-    }
-  }, [handleWikiNav, scheduleSave])
 
   // ─── CSS ──────────────────────────────────────────────────────────────────
   const CSS = `
@@ -3391,7 +3375,7 @@ export default function NotebookView() {
             if (findOpen) { setFindOpen(false); setFindQ(''); doFind('') }
             else { setFindOpen(true); setTimeout(() => findRef.current?.focus(), 30) }
           }}>
-          <Search size={14} strokeWidth={1.7} />
+          <TextSearch size={14} strokeWidth={1.7} />
         </button>
         <ViewModeBtn viewMode={viewMode} setViewMode={switchMode} />
         <NbShareMenu
@@ -3405,9 +3389,7 @@ export default function NotebookView() {
           onOpenLiveShare={() => setCollabOpen(true)}
         />
         <button className="gnos-settings-btn" onClick={() => setHistoryOpen(true)} title="Version history">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3 3v5h5" /><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8" /><path d="M12 7v5l3 2" />
-          </svg>
+          <History size={15} strokeWidth={1.8} />
         </button>
         <button className="gnos-settings-btn" onClick={() => setEditModal(true)} title="Backlinks & tags">
           <Link2 size={15} strokeWidth={1.7} />
@@ -3885,7 +3867,7 @@ export default function NotebookView() {
                 fontWeight: viewMode===m ? 700 : 500 }}>
               {MODE_META[m].icon}
               <span>{MODE_META[m].label}</span>
-              {viewMode===m && <span style={{ marginLeft:'auto', fontSize:11, opacity:0.7 }}>✓</span>}
+              {viewMode===m && <Check size={13} strokeWidth={2} style={{ marginLeft:'auto', opacity:0.7 }} />}
             </button>
           ))}
         </div>
@@ -3924,6 +3906,36 @@ export default function NotebookView() {
             <div className="nb-linkw-modal-hint">Press Enter to embed · Esc to cancel</div>
           </form>
         </div>
+      )}
+
+      {/* ── /event quick-capture (5.9) ──────────────────────────────────────────
+          Opens the SAME EventModal the real Calendar view uses, pre-filled
+          from the light date/time parse. Saves straight into the real
+          calendarEvents store — not a notebook-embedded copy — and consumes
+          the /event line entirely on save (replaced with nothing), matching
+          the "quick capture, not a permanent block" spirit of the command
+          (unlike /table or /kanban, which do insert persistent content). */}
+      {eventDraft && (
+        <EventModal
+          event={{ title: eventDraft.title, date: eventDraft.date, startTime: eventDraft.startTime,
+            endTime: eventDraft.startTime ? null : null, allDay: !eventDraft.startTime }}
+          anchor={{ x: window.innerWidth/2 - 164, y: 120 }}
+          onClose={() => { setEventDraft(null) }}
+          onSave={async (form) => {
+            const store = useAppStore.getState()
+            const now = new Date().toISOString()
+            const newEvent = { ...form, id: `evt_${Date.now()}_${Math.random().toString(36).slice(2,6)}`, createdAt: now, source: 'app' }
+            const nextEvents = [...store.calendarEvents, newEvent]
+            store.setCalendarEventsStore(nextEvents)
+            await saveCalendarEvents(nextEvents)
+            // Consume the /event line — no block left behind in the note.
+            if (cmRef.current) {
+              cmRef.current.dispatch({ changes: { from: eventDraft.lineFrom, to: eventDraft.lineTo, insert: '' } })
+            }
+            setEventDraft(null)
+          }}
+          onDelete={() => setEventDraft(null)}
+        />
       )}
 
       {/* ── Cover image picker ──────────────────────────────────────────────── */}
@@ -4053,9 +4065,9 @@ function NotebookHistoryPanel({ notebook, currentText, onRestore, onClose }) {
   // "Was this me, or something outside Gnos?" is the first question — so origin
   // is the row's primary label, not a footnote.
   const ORIGIN = {
-    external: { color: '#4a90e2', icon: 'M12 5v14M19 12l-7 7-7-7' },
-    internal: { color: '#8b949e', icon: 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z' },
-    merged:   { color: '#2eaf7d', icon: 'M7 3v12a4 4 0 0 0 4 4h6M17 3v6' },
+    external: { color: '#4a90e2', Icon: ArrowDown },
+    internal: { color: '#8b949e', Icon: Pencil },
+    merged:   { color: '#2eaf7d', Icon: GitMerge },
   }
   const metaOf = k => {
     const o = H ? H.originOf(k) : { origin: 'internal', label: k, hint: '' }
@@ -4123,9 +4135,7 @@ function NotebookHistoryPanel({ notebook, currentText, onRestore, onClose }) {
 
           {versions?.length === 0 && (
             <div style={{ padding: '26px 20px', textAlign: 'center' }}>
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--border)" strokeWidth="1.6" strokeLinecap="round" style={{ marginBottom: 9 }}>
-                <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
-              </svg>
+              <History size={24} strokeWidth={1.6} color="var(--border)" style={{ marginBottom: 9 }} />
               <div style={{ fontSize: 12.5, color: 'var(--text)', fontWeight: 550, marginBottom: 3 }}>No earlier versions</div>
               <div style={{ fontSize: 11, color: 'var(--textDim)', lineHeight: 1.5 }}>
                 Snapshots are taken as you write, and when changes arrive from elsewhere. Kept 7 days.
@@ -4147,15 +4157,9 @@ function NotebookHistoryPanel({ notebook, currentText, onRestore, onClose }) {
                     style={{ borderRadius: 8, margin: '0 6px 1px', overflow: 'hidden' }}>
                     {/* Accordion header */}
                     <button className="nbh-row" onClick={() => toggle(v)} title={m.hint}>
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--textDim)"
-                        strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"
-                        style={{ flexShrink: 0, transform: on ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }}>
-                        <path d="m9 18 6-6-6-6" />
-                      </svg>
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={m.color}
-                        strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                        <path d={m.icon} />
-                      </svg>
+                      <ChevronRight size={11} strokeWidth={2.4} color="var(--textDim)"
+                        style={{ flexShrink: 0, transform: on ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }} />
+                      <m.Icon size={12} strokeWidth={2} color={m.color} style={{ flexShrink: 0 }} />
                       <span style={{ fontSize: 12, color: 'var(--text)', width: 58, flexShrink: 0 }}>{timeLabel(v.ts)}</span>
                       <span style={{ fontSize: 11.5, color: m.color, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {m.label}

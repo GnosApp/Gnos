@@ -1,7 +1,7 @@
 import { useState, useEffect, useSyncExternalStore, useCallback } from 'react'
 import useAppStore from '@/store/useAppStore'
 import pluginHost from '@/lib/PluginHost'
-import { loadPlugins, reloadPlugin, fetchRegistry, installPlugin, uninstallPlugin } from '@/lib/loadPlugins'
+import { reloadPlugin, fetchRegistry, installPlugin, uninstallPlugin } from '@/lib/loadPlugins'
 import { Toggle } from '@/components/Controls'
 import { Puzzle } from 'lucide-react'
 

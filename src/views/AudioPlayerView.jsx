@@ -570,55 +570,6 @@ export default function AudioPlayerView() {
           <div className="ap-track-info">
             <div className="ap-track-title">{book.title || 'Audiobook'}</div>
             <div className="ap-track-author">{book.author || ''}</div>
-            {chapLabel && (
-              <button className="ap-track-chapter" onClick={() => setChapOpen(o => !o)} title="Show chapters">
-                {chapLabel}
-              </button>
-            )}
-          </div>
-
-          {/* Progress bar */}
-          <div className="ap-progress-wrap">
-            <span className="ap-time">{timeCur}</span>
-            <div
-              className="ap-progress-bar-track"
-              onPointerDown={onProgressPointerDown}
-              style={{ position: 'relative', cursor: 'pointer', userSelect: 'none' }}
-            >
-              <div className="ap-progress-fill" style={{ width: `${progress * 100}%` }} />
-              <div className="ap-progress-thumb" style={{
-                position: 'absolute',
-                left: `${progress * 100}%`,
-                top: '50%',
-                transform: 'translate(-50%, -50%)',
-                pointerEvents: 'none',
-              }} />
-            </div>
-            <span className="ap-time">{timeDur}</span>
-          </div>
-
-          {/* Controls */}
-          <div className="ap-controls">
-            <button className="ap-ctrl-btn ap-skip" onClick={() => skipBy(-30)} title="Back 30s">
-              <RotateCcw size={18} strokeWidth={1.6}><text x="12" y="15.5" fontSize="7.5" fill="currentColor" stroke="none" fontFamily="sans-serif" textAnchor="middle">30</text></RotateCcw>
-            </button>
-            <button className="ap-ctrl-btn ap-prev" onClick={() => chapIdx > 0 && loadAndPlayChapter(chapIdx - 1, true)} title="Previous chapter">
-              <SkipBack size={18} strokeWidth={1.6} fill="currentColor" />
-            </button>
-            <button className="ap-ctrl-btn ap-play-pause" onClick={togglePlay} title={playing ? 'Pause' : 'Play'}>
-              {playing
-                ? <Pause size={26} strokeWidth={1.6} style={{ display: 'block' }} />
-                : <Play size={26} strokeWidth={1.6} style={{ display: 'block', marginLeft: 2 }} />
-              }
-            </button>
-            <button className="ap-ctrl-btn ap-next"
-              onClick={() => isMulti && chapIdx < chaps.length - 1 && loadAndPlayChapter(chapIdx + 1, true)}
-              title="Next chapter">
-              <SkipForward size={18} strokeWidth={1.6} fill="currentColor" />
-            </button>
-            <button className="ap-ctrl-btn ap-skip" onClick={() => skipBy(30)} title="Forward 30s">
-              <RotateCw size={18} strokeWidth={1.6}><text x="12" y="15.5" fontSize="7.5" fill="currentColor" stroke="none" fontFamily="sans-serif" textAnchor="middle">30</text></RotateCw>
-            </button>
           </div>
 
           {/* Utility row — sleep timer + speed, quick access without opening dropdown */}
@@ -647,6 +598,63 @@ export default function AudioPlayerView() {
 
         </main>
         {/* Audio element is a global detached node managed by globalAudio.js */}
+
+        {/* Progress furniture (4.5) — quiet corner caption, same treatment as
+            the reader's .reader-pagesleft, replacing what used to be an
+            inline chapter-label stat row under the track title. */}
+        {chapLabel && (
+          <button className="ap-pagesleft" onClick={() => setChapOpen(o => !o)} title="Show chapters">
+            {`ch ${chapIdx + 1} of ${chaps.length} · ${timeCur} / ${timeDur}`}
+          </button>
+        )}
+
+        {/* Transport pill (4.3) — one floating bar fixed near the bottom,
+            same dark-squared-pill language as .reader-footer/.library-footer
+            (inset margin, var(--bg) surface, 8px radius) rather than the
+            previous full-width Apple-Music-style centered stack. */}
+        <div className="ap-transport-pill">
+          <div className="ap-progress-wrap">
+            <span className="ap-time">{timeCur}</span>
+            <div
+              className="ap-progress-bar-track"
+              onPointerDown={onProgressPointerDown}
+              style={{ position: 'relative', cursor: 'pointer', userSelect: 'none' }}
+            >
+              <div className="ap-progress-fill" style={{ width: `${progress * 100}%` }} />
+              <div className="ap-progress-thumb" style={{
+                position: 'absolute',
+                left: `${progress * 100}%`,
+                top: '50%',
+                transform: 'translate(-50%, -50%)',
+                pointerEvents: 'none',
+              }} />
+            </div>
+            <span className="ap-time">{timeDur}</span>
+          </div>
+
+          <div className="ap-controls">
+            <button className="ap-ctrl-btn ap-skip" onClick={() => skipBy(-30)} title="Back 30s">
+              <RotateCcw size={18} strokeWidth={1.6}><text x="12" y="15.5" fontSize="7.5" fill="currentColor" stroke="none" fontFamily="sans-serif" textAnchor="middle">30</text></RotateCcw>
+            </button>
+            <button className="ap-ctrl-btn ap-prev" onClick={() => chapIdx > 0 && loadAndPlayChapter(chapIdx - 1, true)} title="Previous chapter">
+              <SkipBack size={18} strokeWidth={1.6} fill="currentColor" />
+            </button>
+            <button className="ap-ctrl-btn ap-play-pause" onClick={togglePlay} title={playing ? 'Pause' : 'Play'}>
+              {playing
+                ? <Pause size={26} strokeWidth={1.6} style={{ display: 'block' }} />
+                : <Play size={26} strokeWidth={1.6} style={{ display: 'block', marginLeft: 2 }} />
+              }
+            </button>
+            <button className="ap-ctrl-btn ap-next"
+              onClick={() => isMulti && chapIdx < chaps.length - 1 && loadAndPlayChapter(chapIdx + 1, true)}
+              title="Next chapter">
+              <SkipForward size={18} strokeWidth={1.6} fill="currentColor" />
+            </button>
+            <button className="ap-ctrl-btn ap-skip" onClick={() => skipBy(30)} title="Forward 30s">
+              <RotateCw size={18} strokeWidth={1.6}><text x="12" y="15.5" fontSize="7.5" fill="currentColor" stroke="none" fontFamily="sans-serif" textAnchor="middle">30</text></RotateCw>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   )

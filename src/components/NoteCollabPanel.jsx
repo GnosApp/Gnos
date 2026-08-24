@@ -73,7 +73,7 @@ function btnStyle(bg, color) {
   return { padding: '4px 9px', borderRadius: 6, border: 'none', background: bg, color, fontSize: 11, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', flexShrink: 0 }
 }
 
-export default function NoteCollabPanel({ notebookId, noteTitle, notebookDir, seedText, visible, onClose, onReady, onGuestCount }) {
+export default function NoteCollabPanel({ noteTitle, notebookDir, seedText, visible, onClose, onReady, onGuestCount }) {
   // Room/key minted once per share session (not per note — a fresh session
   // starting later gets a fresh room), never round-tripped through a URL
   // here (unlike the harness): the link is generated for copying, not for

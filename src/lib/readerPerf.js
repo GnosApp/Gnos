@@ -151,12 +151,10 @@ function report() {
       return rows.map(([l, total, n]) => `${l} ${total}ms/${n}`).join('  ·  ')
     })(),
   }
-  /* eslint-disable no-console */
   console.log('%c[reader-perf] summary (ms)', 'font-weight:bold')
   console.table(out)
   console.log('[reader-perf] verdict:', verdict(out))
   console.log('[reader-perf] raw:', data)
-  /* eslint-enable no-console */
   return out
 }
 

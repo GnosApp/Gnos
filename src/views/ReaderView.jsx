@@ -23,7 +23,7 @@ import { markFlip, markChapterStart, markChapterEnd, markRender, perfOn } from '
 import { Toggle, Slider, Select } from '@/components/Controls'
 import { ALargeSmall, AlignJustify, Bookmark, BookText, ChevronDown, ChevronLeft, ChevronRight, Copy, Globe, Highlighter, Languages, Pause, Play, Share2, SkipBack, SkipForward, StretchVertical, Trash2, Volume2, X } from 'lucide-react'
 
-function SettingsPanel({ prefs, onPrefChange, onRebuild, onClose, piperVoices = [] }) {
+function SettingsPanel({ prefs, onPrefChange, onRebuild, piperVoices = [] }) {
   const { fontSize, lineSpacing, fontFamily, justifyText, tapToTurn, twoPage, highlightWords, underlineLine, pageTransition, fontWeight, ttsRate } = prefs
   const isMobile = useIsMobile()
   return (
@@ -362,7 +362,7 @@ function ReviewPanel({ highlights, bookmarks, chapters, onJump, onLocate, onClos
 
 // ── ChapterDropdown ───────────────────────────────────────────────────────────
 
-function ChapterDropdown({ chapters, currentChapter, chapterPageCounts, onJump, onClose, externalSearch }) {
+function ChapterDropdown({ chapters, currentChapter, onJump, onClose, externalSearch }) {
   const [search, setSearch] = useState(externalSearch || '')
   const realChapters = chapters.filter(c => c.title !== '_cover_')
 
@@ -620,7 +620,7 @@ export default function ReaderView() {
       el.removeEventListener('touchstart', onTouchStart)
       el.removeEventListener('touchend', onTouchEnd)
     }
-  }, [isMobile]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isMobile])
 
   // ── Reading timer — tracks minutes spent reading for streak/stats ───────────
   useEffect(() => {
@@ -1778,7 +1778,7 @@ export default function ReaderView() {
     }
     card.addEventListener('mouseup', handleMouseUp)
     return () => card.removeEventListener('mouseup', handleMouseUp)
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [])
 
   // Click on highlighted word → show word menu with remove option
   useEffect(() => {

@@ -11,8 +11,9 @@ import { relaunch } from '@tauri-apps/plugin-process'
 import { PaneContext, PaneChromeContext } from '@/lib/PaneContext'
 import pluginHost from '@/lib/PluginHost'
 import { loadPlugins } from '@/lib/loadPlugins'
-import LibraryView, { SearchDropdown } from '@/views/LibraryView'
+import LibraryView, { SearchDropdown, EditItemModal } from '@/views/LibraryView'
 import { AddPopup } from '@/components/AddPopup'
+import { ContextMenu } from '@/components/ContextMenu'
 import { makeId, generateCoverColor } from '@/lib/utils'
 import ReaderView      from '@/views/ReaderView'
 import AudioPlayerView from '@/views/AudioPlayerView'
@@ -24,15 +25,13 @@ import SideNav                                    from '@/components/SideNav'
 import { UniversalSettingsModal } from '@/components/SideNav'
 import GraphView       from '@/views/GraphView'
 import CalendarView    from '@/views/CalendarView'
-import { ArrowLeft, ArrowLeftRight, BookOpen, Box, Calendar, CalendarArrowDown, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeftRight, CircleCheck, CirclePlay, CodeXml, Columns2, Copy, FilePlus2, FileText, FlipHorizontal, House, Layers, Library, Link, List, Lock, Maximize2, NotebookText, PanelLeft, PanelLeftClose, Pencil, Plus, Rows2, Search, Settings, SquareKanban, SquareStack, Star, TextSearch, TriangleAlert, User, Volume2, Waypoints, X } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, BookOpen, Box, Calendar, CalendarArrowDown, CalendarArrowUp, CalendarSearch, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeftRight, CircleCheck, CirclePlay, CodeXml, Columns2, Copy, FilePlus2, FileText, FlipHorizontal, House, Layers, Library, Link, List, Lock, Maximize2, MoveRight, NotebookText, PanelLeft, PanelLeftClose, Pencil, Plus, Rows2, Search, Settings, SquareKanban, SquareStack, Star, TextSearch, TriangleAlert, User, Volume2, Waypoints, X } from 'lucide-react'
 
 const NotebookView      = lazy(() => import('@/views/NotebookView'))
 const SketchbookView    = lazy(() => import('@/views/SketchbookView'))
 const FlashcardView     = lazy(() => import('@/views/FlashcardView'))
 const KanbanView        = lazy(() => import('@/views/KanbanView'))
 const PluginManagerView = lazy(() => import('@/views/PluginManagerView'))
-const YjsProofHarness    = lazy(() => import('@/dev/YjsProofHarness'))
-const YjsRelayHarness    = lazy(() => import('@/dev/YjsRelayHarness'))
 const GraphView3D        = lazy(() => import('@/views/GraphView3D'))
 
 const VIEW_LABELS = {
@@ -131,9 +130,15 @@ function TabPane({ tabId, isActive, isLastActive, isSplit, grow = 1, onFocus, on
           display: (isSplit || isActive) ? 'flex' : 'none',
           flexDirection: 'column',
         }}>
-        {/* Split panes get NO sidebar — the sidebar belongs to the single-pane
-            layout only. In split you navigate via each pane's own header + the
-            tab manager. */}
+        {/* Split panes get NO sidebar of their own — tried a per-pane sidebar
+            (session 9) but that meant two separate popup sidebars could be
+            open at once, one per pane, which is exactly what the user does
+            NOT want. There is exactly ONE sidebar for the whole app, split
+            or not — it now renders once at the content-frame level (outside
+            both panes, see the .gnos-content-frame area below) and pushes
+            the whole split view over when open, the same way it already
+            pushed the single-pane view. Don't reintroduce a per-pane
+            SideNav/GnosNavButton here. */}
         {!isSplit && <SideNav isSplitPane={false} />}
         {/* Per-pane header (split only) — carries this pane's own title + its
             per-view actions (quick-access + save), so the global header stays
@@ -141,8 +146,20 @@ function TabPane({ tabId, isActive, isLastActive, isSplit, grow = 1, onFocus, on
         {isSplit && (
           <div className={`pane-header${isActive ? ' active' : ''}`}>
             <span className="pane-header-title">{paneLabel}</span>
+            {/* Save icon sits right after the title, ahead of QuickAccess —
+                per user request: name → save → QuickAccess → wm buttons. */}
+            <svg id={`nbsave-${tabId}`} className="nb-save-icon" viewBox="0 0 18 18" fill="none">
+              <circle className="nb-save-ring" cx="9" cy="9" r="7.5" stroke="currentColor" strokeWidth="1.5" fill="none"/>
+              <polyline className="nb-save-check" points="5.5,9 7.8,11.5 12.5,6.5" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
             <div className="pane-header-actions">
-              {/* Window-manager chrome: swap sides · promote to full · close split */}
+              <div id={`qa-${tabId}`} className="gnos-tb-quick pane-qa" />
+              {/* Window-manager chrome: swap sides · promote to full · close split.
+                  Positioned last, rightmost — the same slot the global header's
+                  'tabManager' titlebar item (right: ['quickAccess', 'tabManager'] in
+                  defaultTitlebarLayout) occupies in the single-pane header, so a
+                  pane header reads as "quickAccess, then the far-right icon cluster"
+                  just like the main header does. */}
               <button className="pane-wm-btn" title="Swap sides" onClick={e => { e.stopPropagation(); onSwapPanes?.() }}>
                 <ArrowLeftRight size={11} strokeWidth={1.4} />
               </button>
@@ -152,20 +169,10 @@ function TabPane({ tabId, isActive, isLastActive, isSplit, grow = 1, onFocus, on
               <button className="pane-wm-btn pane-wm-close" title="Close this pane (keep the other)" onClick={e => { e.stopPropagation(); onClosePane?.() }}>
                 <X size={9} strokeWidth={1.5} />
               </button>
-              <div id={`qa-${tabId}`} className="gnos-tb-quick pane-qa" />
-              <svg id={`nbsave-${tabId}`} className="nb-save-icon" viewBox="0 0 18 18" fill="none">
-                <circle className="nb-save-ring" cx="9" cy="9" r="7.5" stroke="currentColor" strokeWidth="1.5" fill="none"/>
-                <polyline className="nb-save-check" points="5.5,9 7.8,11.5 12.5,6.5" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
-              </svg>
             </div>
           </div>
         )}
         <ViewPanel view={tab.view} />
-        {isSplit && isActive && (
-          <div
-            style={{ position: 'absolute', inset: 0, zIndex: 300, pointerEvents: 'none', border: '2px solid var(--accent)', opacity: 0.3 }}
-          />
-        )}
       </div>
      </PaneChromeContext.Provider>
     </PaneContext.Provider>
@@ -438,8 +445,19 @@ const TAB_CSS = `
     letter-spacing: -0.01em;
   }
   .pane-header.active .pane-header-title { color: var(--text); }
+  /* The save icon sits directly in .pane-header (not inside -actions) since
+     it's positioned between the title and the actions cluster — needs its
+     own explicit size here, unlike its titlebar-search-glyph use elsewhere
+     in this file where an ancestor absolutely positions/sizes it instead. */
+  .pane-header > .nb-save-icon { width: 13px; height: 13px; flex-shrink: 0; }
   .pane-header-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
   .pane-qa { display: flex; align-items: center; gap: 3px; }
+  /* The pane header has no tabManager-equivalent item after QuickAccess (only
+     the swap/expand/close buttons), so .gnos-tb-quick's global "divider
+     before the next titlebar item" border (see .gnos-tb-quick:not(:empty))
+     just reads as dead space here — drop it in this context only, the main
+     header's own quickAccess→tabManager divider is untouched. */
+  .gnos-tb-quick.pane-qa:not(:empty) { border-right: none; margin-right: 0; padding-right: 0; }
   .gnos-titlebar-settings {
     display: flex; align-items: center;
     align-self: center;
@@ -518,13 +536,34 @@ const TAB_CSS = `
   .gnos-split-divider.v { height: 7px; cursor: row-resize; align-self: stretch; }
   .gnos-split-divider.v::after { top: 3px; left: 0; right: 0; height: 1px; }
   .gnos-split-divider:hover::after, .gnos-split-divider:active::after { background: var(--accent); }
-  /* Pane window-manager buttons — visible on pane-header hover */
+  /* 2.1 — drag-to-split drop overlay. Fixed 4-band hit map (Zen's "split
+     indicator placeholder"): a tab dragged from the sidebar Tabs list or the
+     TabOverview grid over the content area shows this; the highlighted band
+     previews where it'll land. Center = replace the active tab (existing
+     single-tab open behavior), edges = enter split on that side. */
+  .gnos-split-drop-overlay {
+    position: absolute; inset: 0; z-index: 400; pointer-events: none;
+    background: color-mix(in srgb, var(--bg) 40%, transparent);
+  }
+  .gnos-split-drop-band {
+    position: absolute; background: color-mix(in srgb, var(--accent) 22%, transparent);
+    border: 2px solid var(--accent); border-radius: 8px;
+    transition: left .1s, right .1s, top .1s, bottom .1s;
+    opacity: 0;
+  }
+  .gnos-split-drop-band.band-left   { opacity: 1; left: 2%;  top: 2%;  right: 76%; bottom: 2%; }
+  .gnos-split-drop-band.band-right  { opacity: 1; left: 76%; top: 2%;  right: 2%;  bottom: 2%; }
+  .gnos-split-drop-band.band-top    { opacity: 1; left: 2%;  top: 2%;  right: 2%;  bottom: 76%; }
+  .gnos-split-drop-band.band-bottom { opacity: 1; left: 2%;  top: 76%; right: 2%;  bottom: 2%; }
+  .gnos-split-drop-band.band-center { opacity: 1; left: 26%; top: 26%; right: 26%; bottom: 26%; }
+  /* Pane window-manager buttons — permanently visible (not hover-only —
+     these are the only way to unsplit/swap/close a pane, so hiding them
+     until hover made the affordance easy to miss). */
   .pane-wm-btn {
     width: 20px; height: 20px; border-radius: 5px; border: none; background: none;
     color: var(--textDim); cursor: pointer; display: flex; align-items: center;
-    justify-content: center; padding: 0; opacity: 0; transition: opacity .12s, background .1s, color .1s;
+    justify-content: center; padding: 0; opacity: .7; transition: opacity .12s, background .1s, color .1s;
   }
-  .pane-header:hover .pane-wm-btn { opacity: .7; }
   .pane-wm-btn:hover { background: var(--surfaceAlt); color: var(--text); opacity: 1; }
   .pane-wm-close:hover { background: rgba(248,81,73,.14); color: #f85149; }
   @media all and (display-mode: fullscreen) {
@@ -660,7 +699,19 @@ const TAB_CSS = `
   .gnos-tab-overview-card {
     border-radius: 11px; overflow: hidden; cursor: pointer;
     border: 1px solid var(--borderSubtle); background: var(--surface);
-    transition: transform .14s ease, box-shadow .14s ease, border-color .14s;
+    transition: transform .14s ease, box-shadow .14s ease, border-color .14s, opacity .14s;
+    /* 6.5 — cards scale/fade in from a slightly-lower resting point (Arc's
+       zoom-out-from-the-active-tab feel), staggered a few ms per card via
+       --tab-i (set inline per card) so a full grid doesn't pop in at once. */
+    animation: gnos-tab-card-in .22s cubic-bezier(0.16,1,0.3,1) backwards;
+    animation-delay: calc(var(--tab-i, 0) * 14ms);
+  }
+  @keyframes gnos-tab-card-in {
+    from { opacity: 0; transform: scale(.92) translateY(6px); }
+    to   { opacity: 1; transform: scale(1) translateY(0); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .gnos-tab-overview-card { animation: none; }
   }
   .gnos-tab-overview-card:hover {
     transform: translateY(-3px);
@@ -669,6 +720,22 @@ const TAB_CSS = `
   }
   .gnos-tab-overview-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   .gnos-tab-overview-card.focused { border-color: var(--border); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+  /* 6.6 — reorder drag states, same "dim the source, ring the target" pair
+     the toolbar customizer already uses for its own drag (tb-dragging / caret). */
+  .gnos-tab-overview-card.dragging { opacity: .35; }
+  .gnos-tab-overview-card.drag-over { box-shadow: 0 0 0 2px var(--accent); }
+  /* 6.4 — edge band = "drop here to split" instead of reorder. Same accent
+     wash §2.1 uses for the content-area drop overlay, scoped to one card so
+     the two affordances read as one language. */
+  .gnos-tab-overview-card[class*="split-edge-"] { position: relative; box-shadow: 0 0 0 2px var(--accent); }
+  .gnos-tab-overview-card[class*="split-edge-"]::after {
+    content: ''; position: absolute; background: color-mix(in srgb, var(--accent) 32%, transparent);
+    pointer-events: none; z-index: 2;
+  }
+  .gnos-tab-overview-card.split-edge-left::after   { left: 0; top: 0; bottom: 0; width: 32%; }
+  .gnos-tab-overview-card.split-edge-right::after  { right: 0; top: 0; bottom: 0; width: 32%; }
+  .gnos-tab-overview-card.split-edge-top::after    { top: 0; left: 0; right: 0; height: 32%; }
+  .gnos-tab-overview-card.split-edge-bottom::after { bottom: 0; left: 0; right: 0; height: 32%; }
   .gnos-tab-overview-thumb {
     height: 128px; display: flex; align-items: center; justify-content: center;
     background: var(--surfaceAlt); opacity: .92;
@@ -1355,7 +1422,7 @@ function GnosLoadingScreen({ onDone, initDone = false }) {
     }).catch(() => { /* offline or check failed — app already opened */ })
 
     return () => { cancelled = true }
-  }, []) // eslint-disable-line
+  }, [])
 
   async function startUpdate() {
     setPhase('downloading')
@@ -1500,12 +1567,13 @@ function GnosLoadingScreen({ onDone, initDone = false }) {
 
 
 // ── Tab overview — browser-style tab manager: all tabs in a grid ─────────────
-function TabOverview({ onClose, onOpenLayout, leftOffset = 0 }) {
+function TabOverview({ onClose, onOpenLayout, leftOffset = 0, onSplitWith }) {
   const tabs           = useAppStore(s => s.tabs)
   const activeTabId    = useAppStore(s => s.activeTabId)
   const switchTab      = useAppStore(s => s.switchTab)
   const closeTab       = useAppStore(s => s.closeTab)
   const openNewTab     = useAppStore(s => s.openNewTab)
+  const reorderTabs    = useAppStore(s => s.reorderTabs)
   const notebooks      = useAppStore(s => s.notebooks)
   const flashcardDecks = useAppStore(s => s.flashcardDecks)
   const sketchbooks    = useAppStore(s => s.sketchbooks)
@@ -1516,10 +1584,115 @@ function TabOverview({ onClose, onOpenLayout, leftOffset = 0 }) {
   const [focusIdx, setFocusIdx] = useState(() => Math.max(0, tabs.findIndex(t => t.id === activeTabId)))
   const gridRef = useRef(null)
 
+  // Reorder (6.6) + split (6.4) share one pointer-drag: dragging a card over
+  // the CENTER of another card reorders (existing 6.6 behavior); dragging
+  // over an EDGE band (left/right/top/bottom quarter) shows a split-side
+  // indicator instead and drop opens split mode with those two tabs
+  // (reuses §2.1's edge-band convention so the affordance is consistent
+  // across the tab overview and the content-area overlay). Query-filtered
+  // view still disables both — see 6.6's original note.
+  //
+  // Pointer-based, NOT native HTML5 draggable/dragstart/dragover/drop —
+  // native drag was confirmed to never fire at all in this app's Tauri
+  // window (see SideNav.jsx's NavDropdown/sidebar-tabs, same root cause,
+  // same fix). Mirrors that same mousedown-arms-a-ref +
+  // document-mousemove/mouseup pattern.
+  const [dragTabId, setDragTabId] = useState(null)
+  const [dragOverIdx, setDragOverIdx] = useState(null)
+  const [dragOverEdge, setDragOverEdge] = useState(null) // 'left' | 'right' | 'top' | 'bottom' | null
+  const cardDragRef = useRef(null) // { idx, id, startX, startY, dragging }
+
+  // 6.4 — right-click card context menu: "Open in split" (splits with the
+  // current active tab, horizontal by default — same entry point as a
+  // center-band drop), "Close others", "Close to the right". No new store
+  // actions needed — both close variants are just closeTab in a loop, same
+  // as if the user closed each one by hand.
+  const [cardMenu, setCardMenu] = useState(null) // { x, y, tabId }
+  const closeOthers = (tabId) => { tabs.filter(t => t.id !== tabId).forEach(t => closeTab(t.id)) }
+  const closeToRight = (tabId) => {
+    const idx = tabs.findIndex(t => t.id === tabId)
+    if (idx < 0) return
+    tabs.slice(idx + 1).forEach(t => closeTab(t.id))
+  }
+
   const q = query.trim().toLowerCase()
   const visible = q
     ? tabs.filter(t => getTabLabel(t, { notebooks, flashcardDecks, sketchbooks, library }).toLowerCase().includes(q))
     : tabs
+
+  const onCardMouseDown = (e, tabId, idx) => {
+    if (query || e.button !== 0) return
+    if (e.target.closest('.gnos-tab-overview-x')) return // don't arm a drag from the close button
+    cardDragRef.current = { idx, id: tabId, startX: e.clientX, startY: e.clientY, dragging: false }
+  }
+
+  useEffect(() => {
+    function getCard(x, y) {
+      const draggingEl = document.querySelector('[data-card-dragging="true"]')
+      if (draggingEl) draggingEl.style.pointerEvents = 'none'
+      const el = document.elementFromPoint(x, y)
+      if (draggingEl) draggingEl.style.pointerEvents = ''
+      return el?.closest('[data-card-tab]')
+    }
+    function edgeFor(card, x, y) {
+      const r = card.getBoundingClientRect()
+      const fx = (x - r.left) / r.width
+      const fy = (y - r.top) / r.height
+      const EDGE = 0.28
+      if (fx < EDGE) return 'left'
+      if (fx > 1 - EDGE) return 'right'
+      if (fy < EDGE) return 'top'
+      if (fy > 1 - EDGE) return 'bottom'
+      return null
+    }
+    function onMove(e) {
+      const d = cardDragRef.current
+      if (!d) return
+      if (!d.dragging) {
+        if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 5) {
+          d.dragging = true
+          setDragTabId(d.id)
+        }
+        return
+      }
+      const card = getCard(e.clientX, e.clientY)
+      if (card && card.dataset.cardTab !== d.id) {
+        setDragOverIdx(parseInt(card.dataset.cardIdx, 10))
+        setDragOverEdge(edgeFor(card, e.clientX, e.clientY))
+      } else {
+        setDragOverIdx(null)
+        setDragOverEdge(null)
+      }
+    }
+    function onUp(e) {
+      const d = cardDragRef.current
+      cardDragRef.current = null
+      if (!d || !d.dragging) { setDragTabId(null); setDragOverIdx(null); setDragOverEdge(null); return }
+      const card = getCard(e.clientX, e.clientY)
+      if (card && card.dataset.cardTab !== d.id) {
+        const edge = edgeFor(card, e.clientX, e.clientY)
+        const targetId = card.dataset.cardTab
+        const targetIdx = parseInt(card.dataset.cardIdx, 10)
+        if (edge) {
+          const dir = (edge === 'top' || edge === 'bottom') ? 'vertical' : 'horizontal'
+          const order = (edge === 'right' || edge === 'bottom') ? [targetId, d.id] : [d.id, targetId]
+          onSplitWith?.(order, dir)
+          onClose()
+        } else {
+          reorderTabs(d.idx, targetIdx)
+        }
+      }
+      setDragTabId(null)
+      setDragOverIdx(null)
+      setDragOverEdge(null)
+    }
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+    return () => {
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+  }, [reorderTabs, onSplitWith, onClose])
 
   useEffect(() => {
     const onKey = (e) => {
@@ -1584,10 +1757,15 @@ function TabOverview({ onClose, onOpenLayout, leftOffset = 0 }) {
           return (
             <div
               key={tab.id}
-              className={`gnos-tab-overview-card${isActive ? ' active' : ''}${focused ? ' focused' : ''}`}
+              data-card-tab={tab.id} data-card-idx={i}
+              data-card-dragging={dragTabId === tab.id ? 'true' : undefined}
+              className={`gnos-tab-overview-card${isActive ? ' active' : ''}${focused ? ' focused' : ''}${dragTabId === tab.id ? ' dragging' : ''}${dragOverIdx === i && dragTabId && dragTabId !== tab.id ? ' drag-over' : ''}${dragOverIdx === i && dragOverEdge ? ` split-edge-${dragOverEdge}` : ''}`}
+              style={{ '--tab-i': i }}
               onClick={() => { switchTab(tab.id); onClose() }}
               onAuxClick={e => { if (e.button === 1 && tabs.length > 1) { e.preventDefault(); closeTab(tab.id) } }}
+              onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setCardMenu({ x: e.clientX, y: e.clientY, tabId: tab.id }) }}
               onMouseEnter={() => setFocusIdx(i)}
+              onMouseDown={e => onCardMouseDown(e, tab.id, i)}
             >
               {tabCardPreview(tab, { notebooks, sketchbooks, library })}
               <div className="gnos-tab-overview-meta">
@@ -1617,6 +1795,29 @@ function TabOverview({ onClose, onOpenLayout, leftOffset = 0 }) {
           </div>
         )}
       </div>
+      {cardMenu && (
+        <ContextMenu
+          x={cardMenu.x} y={cardMenu.y}
+          onClose={() => setCardMenu(null)}
+          items={[
+            {
+              label: 'Open in split', disabled: tabs.length < 2 || cardMenu.tabId === activeTabId,
+              action: () => {
+                const order = [activeTabId, cardMenu.tabId]
+                onSplitWith?.(order, 'horizontal')
+                onClose()
+              },
+            },
+            { divider: true },
+            { label: 'Close others', disabled: tabs.length < 2, action: () => closeOthers(cardMenu.tabId) },
+            {
+              label: 'Close to the right',
+              disabled: tabs.findIndex(t => t.id === cardMenu.tabId) >= tabs.length - 1,
+              action: () => closeToRight(cardMenu.tabId),
+            },
+          ]}
+        />
+      )}
     </div>
   )
 }
@@ -1684,7 +1885,7 @@ function TitlebarSearch() {
           ))}
         </div>
       )}
-      {query && <span className="gnos-titlebar-search-x" onClick={close}>✕</span>}
+      {query && <span className="gnos-titlebar-search-x" onClick={close}><X size={11} strokeWidth={1.8} /></span>}
       {focused && query && (
         <div style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0 }}>
           <SearchDropdown
@@ -1748,6 +1949,7 @@ function TitlebarAdd() {
               if (s.activeCollectionId) { s.addToCollection(s.activeCollectionId, sb.id); s.persistCollections() }
               if (s.openOnCreate) navigate({ view: 'sketchbook', activeSketchbook: sb })
               else window.dispatchEvent(new CustomEvent('gnos:item-created', { detail: { id: sb.id } }))
+              useAppStore.setState({ pendingRename: { type: 'sketchbook', item: sb } })
             }}
             onNewFlashcardDeck={() => {
               const s = useAppStore.getState()
@@ -1757,6 +1959,7 @@ function TitlebarAdd() {
               if (s.activeCollectionId) { s.addToCollection(s.activeCollectionId, deck.id); s.persistCollections() }
               if (s.openOnCreate) navigate({ view: 'flashcard', activeFlashcardDeck: deck })
               else window.dispatchEvent(new CustomEvent('gnos:item-created', { detail: { id: deck.id } }))
+              useAppStore.setState({ pendingRename: { type: 'flashcard', item: deck } })
             }}
             onNewCollection={() => {
               const s = useAppStore.getState()
@@ -1784,7 +1987,19 @@ const TITLEBAR_CHIP_DEFS = {
   tabManager:  { label: 'Tab manager' },
 }
 
+// Spacers (3.4) — two multi-instance pseudo-items, Firefox CustomizeMode's
+// most-missed feature. Not a single fixed id like every other chip: each
+// placed instance gets its own generated id (`spacer-<n>` / `flexspacer-<n>`)
+// so more than one can sit in the same zone at once. `isSpacerId` matches any
+// instance regardless of its generated suffix.
+const isSpacerId     = (id) => typeof id === 'string' && id.startsWith('spacer-')
+const isFlexSpacerId = (id) => typeof id === 'string' && id.startsWith('flexspacer-')
+const isAnySpacerId  = (id) => isSpacerId(id) || isFlexSpacerId(id)
+const newSpacerId     = () => `spacer-${Date.now()}-${Math.random().toString(36).slice(2,6)}`
+const newFlexSpacerId = () => `flexspacer-${Date.now()}-${Math.random().toString(36).slice(2,6)}`
+
 function chipIcon(id) {
+  if (isAnySpacerId(id)) return <MoveRight size={14} strokeWidth={1.6} style={{ opacity: 0.6 }} />
   switch (id) {
     case 'save':        return <CircleCheck size={14} strokeWidth={1.6} />
     case 'arrows':      return <ChevronsLeftRight size={14} strokeWidth={1.6} />
@@ -1792,12 +2007,23 @@ function chipIcon(id) {
     case 'add':         return <Plus size={14} strokeWidth={1.6} />
     case 'quickAccess': return <Star size={14} strokeWidth={1.6} />
     case 'tabManager':  return <Copy size={14} strokeWidth={1.6} />
+    case 'spacer':       return <MoveRight size={14} strokeWidth={1.6} style={{ opacity: 0.6 }} />
+    case 'flex-spacer':  return <MoveRight size={14} strokeWidth={1.6} />
     default:            return null
   }
 }
 
+function chipLabel(id) {
+  if (isSpacerId(id)) return 'Spacer'
+  if (isFlexSpacerId(id)) return 'Flexible Space'
+  return TITLEBAR_CHIP_DEFS[id]?.label
+}
+
 // Movable chips (everything except fixed ones like Search) — the palette source.
-const MOVABLE_CHIPS = Object.keys(TITLEBAR_CHIP_DEFS).filter(id => !TITLEBAR_CHIP_DEFS[id]?.fixed)
+// 'spacer'/'flex-spacer' are spawn-only palette entries (§3.4): dragging one
+// onto the toolbar creates a fresh, uniquely-id'd instance rather than moving
+// a singleton the way every other chip does.
+const MOVABLE_CHIPS = [...Object.keys(TITLEBAR_CHIP_DEFS).filter(id => !TITLEBAR_CHIP_DEFS[id]?.fixed), 'spacer', 'flex-spacer']
 
 // Live toolbar customizer. The REAL title bar stays visible and crisp (raised above
 // a blurred scrim); its zones are live drop targets. A floating palette (bottom-center)
@@ -1886,7 +2112,15 @@ function CustomizeToolbarOverlay({ onClose }) {
     }
     const onUp = (e) => {
       const drop = hitTest(e.clientX, e.clientY, drag.id)
-      if (drop && !(drag.id === 'search' && drop.zone !== 'center')) moveItem(drag.id, drop.zone, drop.index)
+      if (drop && !(drag.id === 'search' && drop.zone !== 'center')) {
+        // Spacer/flex-spacer palette chips are spawners, not movable
+        // singletons (§3.4) — dropping the literal 'spacer'/'flex-spacer'
+        // chip creates a brand new uniquely-id'd instance instead of trying
+        // to relocate an id that was never actually placed anywhere.
+        if (drag.id === 'spacer') moveItem(newSpacerId(), drop.zone, drop.index)
+        else if (drag.id === 'flex-spacer') moveItem(newFlexSpacerId(), drop.zone, drop.index)
+        else moveItem(drag.id, drop.zone, drop.index)
+      }
       setDrag(null)
       setTarget(null)
     }
@@ -1914,7 +2148,6 @@ function CustomizeToolbarOverlay({ onClose }) {
     }
     window.addEventListener('pointerdown', onDown, { capture: true })
     return () => window.removeEventListener('pointerdown', onDown, { capture: true })
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // Live drop preview: accent caret at the insertion point + a gap opening in
@@ -1940,21 +2173,26 @@ function CustomizeToolbarOverlay({ onClose }) {
     return () => caret.remove()
   }, [drag, target])
 
+  // Spacer/flex-spacer palette chips are spawn-only (§3.4) — 'spacer' and
+  // 'flex-spacer' are never themselves placed ids, so they never show the
+  // "currently in the toolbar" dot the way every other chip can; dragging
+  // one always creates a brand new instance (see startDrag's spacer branch).
   function paletteChip(id) {
-    const def = TITLEBAR_CHIP_DEFS[id]
-    if (!def) return null
-    const placed = !layout.tray.includes(id)
+    const isSpawner = id === 'spacer' || id === 'flex-spacer'
+    const label = isSpawner ? chipLabel(id === 'spacer' ? 'spacer-x' : 'flexspacer-x') : TITLEBAR_CHIP_DEFS[id]?.label
+    if (label == null) return null
+    const placed = !isSpawner && !layout.tray.includes(id)
     const dragging = drag?.id === id
     return (
       <div
         key={id}
         data-chip-id={id}
         className={`ct2-chip${placed ? ' ct2-chip-placed' : ''}${dragging ? ' ct2-chip-dragging' : ''}`}
-        title={placed ? `${def.label} — drag to move, or drop below to hide` : `${def.label} — drag onto the toolbar`}
+        title={isSpawner ? `${label} — drag onto the toolbar to add one` : (placed ? `${label} — drag to move, or drop below to hide` : `${label} — drag onto the toolbar`)}
         onPointerDown={e => onChipPointerDown(e, id)}
       >
         {chipIcon(id)}
-        <span>{def.label}</span>
+        <span>{label}</span>
         {placed && <span className="ct2-chip-dot" title="Currently in the toolbar" />}
       </div>
     )
@@ -1989,7 +2227,7 @@ function CustomizeToolbarOverlay({ onClose }) {
       {drag && (
         <div className="ct-ghost" style={{ left: drag.x - drag.offX, top: drag.y - drag.offY }}>
           {chipIcon(drag.id)}
-          <span>{TITLEBAR_CHIP_DEFS[drag.id]?.label}</span>
+          <span>{drag.id === 'spacer' ? 'Spacer' : drag.id === 'flex-spacer' ? 'Flexible Space' : (chipLabel(drag.id) || TITLEBAR_CHIP_DEFS[drag.id]?.label)}</span>
         </div>
       )}
     </>
@@ -2013,12 +2251,41 @@ const CUSTOMIZE_CSS = `
     display: inline-flex; align-items: center;
     cursor: grab; border-radius: 7px;
     transition: margin-left .12s ease, opacity .12s, box-shadow .12s;
+    /* 3.5 — every movable item gets a subtle wiggle in customize mode
+       (Firefox's "these are draggable" tell), staggered per slot via
+       nth-child so a whole row doesn't wiggle in perfect unison. Respects
+       prefers-reduced-motion (see the media query below). */
+    animation: gnos-tb-wiggle 2.4s ease-in-out infinite;
   }
-  .gnos-titlebar.customizing .gnos-tb-slot:hover { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); }
-  .gnos-titlebar.customizing .gnos-tb-slot:active { cursor: grabbing; }
+  .gnos-titlebar.customizing .gnos-tb-slot:nth-child(2n) { animation-delay: .3s; }
+  .gnos-titlebar.customizing .gnos-tb-slot:nth-child(3n) { animation-delay: .6s; }
+  .gnos-titlebar.customizing .gnos-tb-slot:hover { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); animation-play-state: paused; }
+  .gnos-titlebar.customizing .gnos-tb-slot:active { cursor: grabbing; animation-play-state: paused; }
   .gnos-titlebar.customizing .gnos-tb-slot > * { pointer-events: none; }
-  .gnos-tb-slot.tb-dragging { opacity: .25; }
+  .gnos-tb-slot.tb-dragging { opacity: .25; animation-play-state: paused; }
   .gnos-tb-slot.tb-gap { margin-left: 16px; }
+  @keyframes gnos-tb-wiggle {
+    0%, 92%, 100% { transform: rotate(0deg); }
+    94% { transform: rotate(-1.5deg); }
+    97% { transform: rotate(1.5deg); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .gnos-titlebar.customizing .gnos-tb-slot { animation: none; }
+  }
+  /* Spacers (3.4) — empty by design; while customizing they need a visible
+     footprint to grab (dashed outline, like Firefox's spacer placeholders),
+     but stay invisible at rest so they don't read as an accidental gap. */
+  .gnos-tb-spacer { display: inline-block; width: 20px; height: 1px; flex-shrink: 0; }
+  .gnos-tb-flexspacer { display: inline-block; flex: 1 1 auto; height: 1px; min-width: 8px; }
+  .gnos-titlebar.customizing .gnos-tb-spacer,
+  .gnos-titlebar.customizing .gnos-tb-flexspacer {
+    height: 22px; border: 1.5px dashed var(--borderSubtle); border-radius: 5px;
+    box-sizing: border-box;
+  }
+  .gnos-titlebar.customizing .gnos-tb-slot:has(.gnos-tb-spacer):hover,
+  .gnos-titlebar.customizing .gnos-tb-slot:has(.gnos-tb-flexspacer):hover {
+    box-shadow: none; border-color: var(--accent);
+  }
   .gnos-tb-caret {
     width: 2px; height: 20px; border-radius: 1px; flex-shrink: 0;
     background: var(--accent); margin: 0 1px;
@@ -2088,15 +2355,6 @@ const CUSTOMIZE_CSS = `
 `
 
 export default function App() {
-  // Dev-only Stage-2 proof rig (PLAN_CONCURRENCY.md §6 step 6). Must be the
-  // first line — before any hooks — so the two render paths never disagree
-  // on hook count. Not linked from any UI; remove once step 6 is retired.
-  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('yjsProof') === '1') {
-    return <Suspense fallback={null}><YjsProofHarness /></Suspense>
-  }
-  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('yjsRelay') === '1') {
-    return <Suspense fallback={null}><YjsRelayHarness /></Suspense>
-  }
   const isMobile    = useIsMobile()
   const init        = useAppStore(s => s.init)
   const tabs        = useAppStore(s => s.tabs)
@@ -2110,6 +2368,16 @@ export default function App() {
   // localStorage is synchronous — resolves before async init() finishes, preventing flash of onboarding
   const onboardingComplete = onboardingCompleteStore || localStorage.getItem('gnos_onboarding_done') === '1'
 
+  // Calendar's Import/Export titlebar buttons live outside FullCalendar, so
+  // its in-flight state (icsImporting/icsExporting) is bridged in via a DOM
+  // event rather than read directly.
+  const [calendarIcsBusy, setCalendarIcsBusy] = useState({ importing: false, exporting: false })
+  useEffect(() => {
+    const onBusy = (e) => setCalendarIcsBusy(e.detail || { importing: false, exporting: false })
+    window.addEventListener('gnos:calendar-ics-busy', onBusy)
+    return () => window.removeEventListener('gnos:calendar-ics-busy', onBusy)
+  }, [])
+
   const notebooks       = useAppStore(s => s.notebooks)
   const flashcardDecks  = useAppStore(s => s.flashcardDecks)
   const sketchbooks     = useAppStore(s => s.sketchbooks)
@@ -2119,9 +2387,44 @@ export default function App() {
   const goForward     = useAppStore(s => s.goForward)
   const sidebarPinned = useAppStore(s => s.sidebarPinned)
 
+  // Rename-on-create prompt for a freshly-made sketchbook/deck — lives here,
+  // not in LibraryView, because creating one navigates straight into its own
+  // view (setView('sketchbook'/'flashcard') fires in the same click handler
+  // that sets pendingRename) and unmounts LibraryView before its own
+  // pendingRename-consuming effect ever got a chance to run. App itself is
+  // always mounted regardless of `view`, so the prompt survives the
+  // navigation. See pendingRename in useAppStore.js for the one-shot shape.
+  const [renamePrompt, setRenamePrompt] = useState(null) // { type, item } | null
+  const pendingRename = useAppStore(s => s.pendingRename)
+  useEffect(() => {
+    if (!pendingRename) return
+    setRenamePrompt(pendingRename)
+    useAppStore.setState({ pendingRename: null })
+  }, [pendingRename])
+
   const [splitDir,        setSplitDir]        = useState(null)
   const [splitRatio,      setSplitRatio]      = useState(0.5)
   const [splitPanes,      setSplitPanes]      = useState([])
+  // 2.1/6.4 — drag-to-split entry point shared by the TabOverview grid (card
+  // dropped on a card's edge) and the sidebar Tabs list (tab dropped on the
+  // content-area edge overlay). `order` is [leftOrTop, rightOrBottom].
+  const enterSplit = useCallback((order, dir) => {
+    if (!order || order.length !== 2 || order[0] === order[1]) return
+    setSplitDir(dir)
+    setSplitPanes(order)
+    setSplitRatio(0.5)
+  }, [])
+  // 2.1 — content-area drop overlay state. `dropBand` is set while a tab is
+  // being dragged (from the sidebar Tabs list or TabOverview) over the
+  // content area: 'left'/'right'/'top'/'bottom' (25% edge bands) or 'center'
+  // (the remaining middle — replaces the active tab, existing single-tab
+  // behavior via switchTab). The cross-component listener effect that drives
+  // this from the sidebar's pointer-drag lives further down (after
+  // contentRef/isSplit are declared — this state has to be declared here so
+  // TabPane's render below it can read it, but the effect needs those two
+  // refs/values which aren't in scope yet at this point in the component).
+  const [splitDragActive, setSplitDragActive] = useState(false)
+  const [dropBand, setDropBand] = useState(null)
   const [tabSettingsOpen,  setTabSettingsOpen]  = useState(false)
   const [tabOverviewOpen,  setTabOverviewOpen]  = useState(false)
   const [customizeOpen,    setCustomizeOpen]    = useState(false)
@@ -2204,6 +2507,41 @@ export default function App() {
         if (tab) s.switchTab(tab.id)
         return
       }
+      // 2.5 — Cmd+Option+P: toggle split with the last non-active tab
+      // (mirrors TabLayoutModal's startSplit — same "pick the first other
+      // tab" rule). Landed here after two collisions: ⌘⇧S was already
+      // "Share / Export PDF…" in the native File menu; ⌘⌥S then ⌥X-alone
+      // were tried next but ⌘⌥X is the swap-sides shortcut below, and bare
+      // Option+X types "≈" in every text field app-wide (this handler has
+      // no text-input focus guard — none of the other shortcuts here needed
+      // one, they're all Cmd-based and Cmd+letter never types a character).
+      // P has no such collision, keyboard or otherwise.
+      if (e.metaKey && e.altKey && !e.shiftKey && !e.ctrlKey && e.code === 'KeyP') {
+        e.preventDefault()
+        const s = useAppStore.getState()
+        const isCurrentlySplit = splitDir !== null && splitPanes.length === 2
+        if (isCurrentlySplit) {
+          setSplitDir(null); setSplitPanes([])
+        } else {
+          const otherId = s.tabs.find(t => t.id !== s.activeTabId)?.id
+          if (otherId) enterSplit([s.activeTabId, otherId], 'horizontal')
+        }
+        return
+      }
+      // 2.5 — Cmd+Shift+Left/Right: focus the other split pane
+      if (e.metaKey && e.shiftKey && !e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && splitDir !== null && splitPanes.length === 2) {
+        e.preventDefault()
+        const s = useAppStore.getState()
+        const otherPane = splitPanes.find(id => id !== s.activeTabId) || splitPanes[0]
+        s.switchTab(otherPane)
+        return
+      }
+      // Cmd+Option+X — swap split pane sides
+      if (e.metaKey && e.altKey && !e.shiftKey && !e.ctrlKey && e.code === 'KeyX' && splitDir !== null && splitPanes.length === 2) {
+        e.preventDefault()
+        setSplitPanes(p => [p[1], p[0]])
+        return
+      }
       if (!win) return
       // Cmd+Ctrl+F — Toggle fullscreen
       if (e.metaKey && e.ctrlKey && e.key === 'f') {
@@ -2219,13 +2557,23 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [splitDir, splitPanes, enterSplit])
   // Listen for zen mode toggle from settings modal
   useEffect(() => {
     const h = (e) => setZenMode(e.detail.enabled)
     window.addEventListener('gnos:zen-mode', h)
     return () => window.removeEventListener('gnos:zen-mode', h)
   }, [])
+
+  // Drag-to-split from the sidebar Tabs list (SideNav.jsx) — enterSplit is
+  // component-local state that SideNav can't reach directly, so it signals
+  // through a window CustomEvent, same pattern as gnos:zen-mode above and
+  // every other SideNav→App cross-component signal in this file.
+  useEffect(() => {
+    const h = (e) => { const { order, dir } = e.detail || {}; if (order) enterSplit(order, dir) }
+    window.addEventListener('gnos:split-with', h)
+    return () => window.removeEventListener('gnos:split-with', h)
+  }, [enterSplit])
 
   // Notebook conflict: an external/offline edit was preserved as its own note
   // instead of being overwritten. Toast + refresh the list so the fork shows.
@@ -2251,29 +2599,33 @@ export default function App() {
     if (!zenMode) { setZenPeekLeft(false); setZenPeekTop(false); return }
     const EDGE = 12
     const HIDE_DELAY = 600
+    // Snapshot the ref's target once — it's a plain {left,top} timer-handle
+    // bag (never reassigned by React), so `timers` and `zenPeekTimerRef.current`
+    // stay the same object for this effect's whole lifetime either way.
+    const timers = zenPeekTimerRef.current
     const onMove = (e) => {
       if (e.clientX <= EDGE) {
-        clearTimeout(zenPeekTimerRef.current.left)
+        clearTimeout(timers.left)
         setZenPeekLeft(true)
       } else if (e.clientX > 260) {
-        clearTimeout(zenPeekTimerRef.current.left)
-        zenPeekTimerRef.current.left = setTimeout(() => setZenPeekLeft(false), HIDE_DELAY)
+        clearTimeout(timers.left)
+        timers.left = setTimeout(() => setZenPeekLeft(false), HIDE_DELAY)
       }
       // Titlebar: slides down into view when the mouse nears the top edge,
       // slides back up once the mouse drops below the titlebar zone.
       if (e.clientY <= EDGE) {
-        clearTimeout(zenPeekTimerRef.current.top)
+        clearTimeout(timers.top)
         setZenPeekTop(true)
       } else if (e.clientY > 72) {
-        clearTimeout(zenPeekTimerRef.current.top)
-        zenPeekTimerRef.current.top = setTimeout(() => setZenPeekTop(false), HIDE_DELAY)
+        clearTimeout(timers.top)
+        timers.top = setTimeout(() => setZenPeekTop(false), HIDE_DELAY)
       }
     }
     window.addEventListener('mousemove', onMove)
     return () => {
       window.removeEventListener('mousemove', onMove)
-      clearTimeout(zenPeekTimerRef.current.left)
-      clearTimeout(zenPeekTimerRef.current.top)
+      clearTimeout(timers.left)
+      clearTimeout(timers.top)
     }
   }, [zenMode])
 
@@ -2300,21 +2652,75 @@ export default function App() {
     && splitPanes.length === 2
     && splitPanes.every(id => tabs.some(t => t.id === id))
 
+  // Cross-component pointer-drag signal for the content-area drop overlay
+  // (splitDragActive/dropBand, declared earlier) — NOT native HTML5
+  // dragover/drop. Native drag never fires in this app's Tauri window (see
+  // SideNav.jsx's NavDropdown comment / HANDOFF_A38.md session 8). The
+  // sidebar's tab rows run their own document-level mousemove/mouseup
+  // pointer-drag entirely inside SideNav.jsx, a different component tree,
+  // so it can't reach this component's state directly — it broadcasts
+  // gnos:tab-drag-move (live cursor position + the dragged tab id) on every
+  // move once a real drag is underway, and gnos:tab-drag-end on drop.
+  useEffect(() => {
+    function bandFor(x, y) {
+      const wrap = contentRef.current
+      if (!wrap) return null
+      const r = wrap.getBoundingClientRect()
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) return null // cursor outside the content area entirely
+      const fx = (x - r.left) / r.width
+      const fy = (y - r.top) / r.height
+      const EDGE = 0.25
+      if (fx < EDGE) return 'left'
+      if (fx > 1 - EDGE) return 'right'
+      if (fy < EDGE) return 'top'
+      if (fy > 1 - EDGE) return 'bottom'
+      return 'center'
+    }
+    function onDragMove(e) {
+      if (isSplit) return // split view has its own per-pane drop targets, not this overlay
+      const { x, y } = e.detail || {}
+      const band = bandFor(x, y)
+      setSplitDragActive(!!band)
+      setDropBand(band)
+    }
+    function onDragEnd(e) {
+      const { x, y, tabId } = e.detail || {}
+      const band = isSplit ? null : bandFor(x, y)
+      setSplitDragActive(false)
+      setDropBand(null)
+      if (!band || !tabId || !tabs.some(t => t.id === tabId)) return
+      if (band === 'center') { switchTab(tabId); return }
+      const dir = (band === 'top' || band === 'bottom') ? 'vertical' : 'horizontal'
+      const order = (band === 'right' || band === 'bottom') ? [activeTabId, tabId] : [tabId, activeTabId]
+      enterSplit(order, dir)
+    }
+    window.addEventListener('gnos:tab-drag-move', onDragMove)
+    window.addEventListener('gnos:tab-drag-end', onDragEnd)
+    return () => {
+      window.removeEventListener('gnos:tab-drag-move', onDragMove)
+      window.removeEventListener('gnos:tab-drag-end', onDragEnd)
+    }
+  }, [isSplit, tabs, activeTabId, switchTab, enterSplit])
+
   useEffect(() => {
     // Detect fullscreen to move tabs left
     const onResize = () => setIsFullscreen(window.innerHeight === screen.height && window.innerWidth === screen.width)
     window.addEventListener('resize', onResize)
     onResize()
 
-    // Re-scan notebook folders when the window regains focus, so markdown
-    // synced/edited on another device appears without restarting the app.
-    // Throttled — refocus fires often and the scan touches the archive dir.
+    // Re-read the on-disk library/notebooks/sketchbooks/etc. when the window
+    // regains focus, so edits made elsewhere — synced from another device,
+    // OR made in a second Gnos window (the dock's "New Window" opens a real
+    // second WebviewWindow of the same app with its own independent store —
+    // see refreshFromDisk's doc comment in useAppStore.js) — appear without
+    // restarting. Throttled — refocus fires often and this touches the whole
+    // archive dir, not just notebooks like the older rescan did.
     let lastRescan = 0
     const onFocus = () => {
       const now = Date.now()
       if (now - lastRescan < 5000) return
       lastRescan = now
-      useAppStore.getState().rescanNotebooks?.()
+      useAppStore.getState().refreshFromDisk?.()
     }
     window.addEventListener('focus', onFocus)
 
@@ -2452,7 +2858,7 @@ export default function App() {
              nested inside it). `pushed` animates the lead zone out to the
              sidebar edge. Right-click anywhere on it to customize. ── */}
       <div
-        className={`gnos-titlebar${isFullscreen ? ' is-fullscreen' : ''}${customizeOpen ? ' customizing' : ''}${(!isSplit && (sideNavOpen || sidebarPinned)) ? ' pushed' : ''}${zenMode && zenPeekTop ? ' zen-peek-top' : ''}`}
+        className={`gnos-titlebar${isFullscreen ? ' is-fullscreen' : ''}${customizeOpen ? ' customizing' : ''}${(sideNavOpen || sidebarPinned) ? ' pushed' : ''}${zenMode && zenPeekTop ? ' zen-peek-top' : ''}`}
         onContextMenu={e => { e.preventDefault(); setCustomizeOpen(true) }}
         ref={el => {
           // Measure the side zones and publish the larger one as --tb-clear so
@@ -2481,6 +2887,13 @@ export default function App() {
           // notebook/sketchbook save logic targets #nb-save-icon by id, and
           // QuickAccess portals into #gnos-quick-access.
           const renderItem = (id, hidden = false) => {
+            // Spacers (3.4) — dynamic ids (spacer-<n> / flexspacer-<n>), so
+            // matched by prefix before the switch rather than as a case.
+            // Empty slot, dashed outline only while customizing (CSS below,
+            // .gnos-tb-slot has no [data-tb-id] content otherwise to hang a
+            // border on) so it's visible to place/reorder but invisible at rest.
+            if (isSpacerId(id))     return <span key={id} className="gnos-tb-spacer" aria-hidden="true" />
+            if (isFlexSpacerId(id)) return <span key={id} className="gnos-tb-flexspacer" aria-hidden="true" />
             switch (id) {
               // 'home' moved to the sidebar's own top strip (Sidenav.jsx).
               // 'save' moved into the search bar's leading glyph slot (TitlebarSearch)
@@ -2534,15 +2947,17 @@ export default function App() {
                   edge when it opens; always visible so they feel attached to
                   the sidebar's trailing edge. */}
               <div className="gnos-tb-left">
-                {/* Toggle + Home always sit in the header. In split there's no
-                    sidebar to reveal in the panes, so the toggle is a no-op
-                    there, but it stays put so the header reads the same. */}
+                {/* Toggle + Home. Works during split too now — there's exactly
+                    ONE sidebar for the whole app (rendered once, outside
+                    both panes — see the SideNav call next to
+                    .gnos-content-frame below), so this toggle is never a
+                    no-op regardless of split state. */}
                 <button
                   className="gnos-settings-btn"
                   title="Toggle sidebar (⌘\)"
-                  onClick={() => { if (!isSplit) useAppStore.getState().toggleSideNav() }}
+                  onClick={() => useAppStore.getState().toggleSideNav()}
                 >
-                  {(!isSplit && (sideNavOpen || sidebarPinned)) ? <PanelLeftClose size={17} strokeWidth={1.8} /> : <PanelLeft size={17} strokeWidth={1.8} />}
+                  {(sideNavOpen || sidebarPinned) ? <PanelLeftClose size={17} strokeWidth={1.8} /> : <PanelLeft size={17} strokeWidth={1.8} />}
                 </button>
                 <button
                   className="gnos-settings-btn"
@@ -2580,13 +2995,31 @@ export default function App() {
 
               {/* RIGHT */}
               <div className="gnos-tb-right">
-                {/* Contextual: Import .ics — calendar view only. Fires an event
-                    the mounted FullCalendar listens for. */}
+                {/* Contextual: Import/Export/Search — calendar view only.
+                    Fire DOM events the mounted FullCalendar listens for
+                    (same window, no Tauri cross-webview bridge needed). */}
                 {tabs.find(t => t.id === activeTabId)?.view === 'calendar' && (
-                  <button className="gnos-settings-btn" title="Import calendar (.ics)"
-                    onClick={() => window.dispatchEvent(new CustomEvent('gnos:import-ics'))}>
-                    <CalendarArrowDown size={16} strokeWidth={1.5} />
-                  </button>
+                  <>
+                    <button className="gnos-settings-btn" title="Search events"
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect()
+                        window.dispatchEvent(new CustomEvent('gnos:calendar-search-toggle', { detail: { x: r.left, y: r.bottom + 6 } }))
+                      }}>
+                      <CalendarSearch size={16} strokeWidth={1.5} />
+                    </button>
+                    <button className="gnos-settings-btn" title="Import calendar (.ics)"
+                      disabled={calendarIcsBusy.importing}
+                      style={{ opacity: calendarIcsBusy.importing ? 0.5 : 1 }}
+                      onClick={() => window.dispatchEvent(new CustomEvent('gnos:calendar-import'))}>
+                      <CalendarArrowDown size={16} strokeWidth={1.5} />
+                    </button>
+                    <button className="gnos-settings-btn" title="Export calendar (.ics)"
+                      disabled={calendarIcsBusy.exporting}
+                      style={{ opacity: calendarIcsBusy.exporting ? 0.5 : 1 }}
+                      onClick={() => window.dispatchEvent(new CustomEvent('gnos:calendar-export'))}>
+                      <CalendarArrowUp size={16} strokeWidth={1.5} />
+                    </button>
+                  </>
                 )}
                 {layout.right.map(slot)}
                 {/* Trayed items that must stay mounted (hidden) */}
@@ -2598,10 +3031,25 @@ export default function App() {
         })()}
       </div>
 
+      {/* ── Sidebar — exactly ONE instance for the whole app, split or not.
+             Used to only render from inside TabPane (single-pane only, so it
+             simply didn't exist during split); moved out here so it's
+             reachable regardless of split state, and so there's never a
+             chance of two separate sidebar instances open at once (that
+             happened briefly when a per-pane version was tried — reverted,
+             see TabPane's comment). position:fixed (SideNav.jsx's
+             .sidenav-panel, non-split-pane variant) means where in the tree
+             this renders doesn't matter for layout — it escapes to the
+             viewport regardless of this div's own nesting. ── */}
+      <SideNav isSplitPane={false} />
+
       {/* ── Content card — lighter floating page. Pushed right by the sidebar
-             width when open; zen zeroes its margin/radius/shadow (global.css). ── */}
+             width when open; zen zeroes its margin/radius/shadow (global.css).
+             Pushes for split too now, same as single-pane — the whole split
+             view shifts over as one unit rather than the sidebar overlapping
+             either pane. ── */}
       <div
-        className={`gnos-content-frame${(!isSplit && (sideNavOpen || sidebarPinned)) ? ' pushed pinned' : ''}${isSplit ? ' split' : ''}${zenMode && zenPeekLeft ? ' zen-force-nav' : ''}`}
+        className={`gnos-content-frame${(sideNavOpen || sidebarPinned) ? ' pushed pinned' : ''}${isSplit ? ' split' : ''}${zenMode && zenPeekLeft ? ' zen-force-nav' : ''}`}
       >
       {/* ── Content ────────────────────────────────────────────────────────── */}
       <div
@@ -2638,7 +3086,8 @@ export default function App() {
                 const onMove = (ev) => {
                   const r = wrap.getBoundingClientRect()
                   const frac = vertical ? (ev.clientY - r.top) / r.height : (ev.clientX - r.left) / r.width
-                  setSplitRatio(Math.min(0.8, Math.max(0.2, frac)))
+                  // Neither pane may shrink past a quarter of the content area.
+                  setSplitRatio(Math.min(0.75, Math.max(0.25, frac)))
                 }
                 const onUp = () => {
                   window.removeEventListener('pointermove', onMove)
@@ -2660,7 +3109,14 @@ export default function App() {
             />
           </>
         ) : (
-          <div style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
+          <div
+            // splitDragActive/dropBand are driven entirely by the
+            // gnos:tab-drag-move/-end window events (see the useEffect near
+            // `isSplit`'s declaration above) — this div has no onDragOver/
+            // onDrop of its own because native HTML5 drag doesn't fire in
+            // this app's Tauri window. Don't add native drag handlers back.
+            style={{ flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative' }}
+          >
             {tabs.map(tab => (
               <TabPane
                 key={tab.id}
@@ -2670,6 +3126,11 @@ export default function App() {
                 isSplit={false}
               />
             ))}
+            {splitDragActive && (
+              <div className="gnos-split-drop-overlay">
+                <div className={`gnos-split-drop-band${dropBand ? ` band-${dropBand}` : ''}`} />
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -2704,6 +3165,7 @@ export default function App() {
           onClose={() => setTabOverviewOpen(false)}
           onOpenLayout={() => setTabSettingsOpen(true)}
           leftOffset={sidebarPinned ? 238 : (sideNavOpen ? 254 : 0)}
+          onSplitWith={enterSplit}
         />
       )}
 
@@ -2783,6 +3245,29 @@ export default function App() {
             />
           )}
         </>
+      )}
+
+      {renamePrompt && (
+        <EditItemModal
+          heading={renamePrompt.type === 'sketchbook' ? 'Edit Sketchbook' : 'Edit Flashcard Deck'}
+          item={renamePrompt.item}
+          fields={renamePrompt.type === 'sketchbook' ? ['image'] : ['color']}
+          onClose={() => setRenamePrompt(null)}
+          onSave={({ coverColor, ...changes }) => {
+            const s = useAppStore.getState()
+            if (renamePrompt.type === 'sketchbook') {
+              s.updateSketchbook(renamePrompt.item.id, changes)
+              s.persistSketchbooks?.().catch(() => {})
+            } else {
+              // Deck cover color lives in `deck.color`, unlike every other
+              // item type EditItemModal handles (`coverColor`) — translate
+              // on the way out (same as LibraryView's own editDeck save).
+              s.updateDeck(renamePrompt.item.id, { ...changes, ...(coverColor !== undefined ? { color: coverColor } : {}) })
+              s.persistFlashcardDecks?.().catch(() => {})
+            }
+            setRenamePrompt(null)
+          }}
+        />
       )}
 
     </div>

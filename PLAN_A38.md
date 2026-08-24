@@ -3,13 +3,40 @@
 DONE: 1.1 (graph rAF sleep), 5.1/5.2/5.4 (Excalidraw vars + svg fallback + pin —
 5.3 visual audit still needs the dark Tauri app), 6.1-6.3 (tab manager cards/
 caption/filter/keyboard), 3.1-3.3 (real-slot drag + caret/gap + palette remove),
-4 partial (chapters panel → right NebuliSettings style, speed → SegmentedControl,
-play button → accent circle; 4.3 transport pill + 4.5 furniture not done),
-2.2-2.3 (pane wm buttons, divider drag/double-click, ratio).
+4 done (chapters panel → right NebuliSettings style, speed → SegmentedControl,
+play button → accent circle, 4.3 transport pill + 4.5 progress-furniture corner
+caption — 2026-08-23),
+2.2-2.3 (pane wm buttons, divider drag/double-click, ratio — ratio resets to
+50/50 per new split rather than persisting per tab-pair; small gap, not
+blocking).
+DONE (2026-08-23): 3.4 spacers (spacer/flex-spacer pseudo-items, App.jsx
+TITLEBAR_CHIP_DEFS/MOVABLE_CHIPS/renderItem — multi-instance via generated
+ids, spawn-only palette chips), 3.5 wiggle affordance (gnos-tb-slot gets a
+staggered wiggle animation while customizing, respects prefers-reduced-motion;
+grab/grabbing cursor + Escape-cancels-drag were already present from 3.1-3.3),
+6.5 entry animation (tab-overview cards scale+fade in, staggered via --tab-i,
+respects prefers-reduced-motion), 6.6 reorder (wired the store's existing-but-
+unused reorderTabs action to native HTML5 drag on tab-overview cards; disabled
+while a query filter is active to avoid scrambling order against hidden tabs).
+DONE (2026-08-23, session 2): 2.1 drag-to-split (sidebar Tabs list items +
+TabOverview cards are draggable; content area shows a 4-band edge overlay
+`.gnos-split-drop-overlay`/`.gnos-split-drop-band` — left/right/top/bottom =
+enterSplit, center = switchTab, same as opening that tab normally), 6.4 split
+integration (dragging a TabOverview card onto another card's edge band
+[28% margin] splits those two directly via the same `enterSplit` helper;
+right-click a card → ContextMenu [reused from SideNav/LibraryView, no new
+component] with "Open in split" / "Close others" / "Close to the right" —
+the latter two are closeTab loops, no new store actions needed), 2.5 keyboard
+(⌘⌥P toggles split with the first non-active tab / exits split — went
+through ⌘⇧S then ⌘⌥S then bare ⌥X first, see HANDOFF_A38.md's "Shortcut
+history" for why each was rejected; ⌘⌥X swaps pane sides; ⌘⇧←/→
+switches focus to the other split pane — both added to the existing macOS
+shortcuts effect in App.jsx, which needed `splitDir`/`splitPanes`/`enterSplit`
+added to its dep array since those are component-local state, not store
+state reachable via `useAppStore.getState()`).
 REMAINING: 1.2 TabPane eviction, 1.3 reader cache clear on deactivate, 1.4 cover
-base64 out of JSON, 2.1 drag-to-split, 2.4 grids, 2.5 keyboard, 3.4 spacers,
-3.5 wiggle affordance, 4.3/4.5, 5.3 audit, 6.4 card split/context menu,
-6.5 entry animation, 6.6 reorder.
+base64 out of JSON, 2.4 grids (explicitly deferred in plan text), 5.3 audit
+(needs real Tauri app in dark theme, not doable in browser-preview sandbox).
 
 # Plan A38 — hardware usage, split mode, icon mover, audiobook, Excalidraw dark
 
@@ -84,7 +111,8 @@ the pane-header `.active` class.
 lift; current 2-pane covers the study use-case (notebook + book). Explicitly out of
 scope for the first pass.
 
-2.5 **Keyboard**: ⌘⇧S toggle split with last tab; ⌘⇧← / ⌘⇧→ focus pane.
+2.5 **Keyboard**: ⌘⌥P toggle split with last tab (see HANDOFF_A38.md for why
+not ⌘⇧S/⌘⌥S/bare ⌥X); ⌘⇧← / ⌘⇧→ focus pane; ⌘⌥X swap pane sides.
 
 ## 3. Icon mover → Firefox CustomizeMode parity
 

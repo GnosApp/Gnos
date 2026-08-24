@@ -243,7 +243,10 @@ export default function PdfView() {
           await firstPage.render({ canvas: offscreen, canvasContext: octx, viewport: thumbVp }).promise
           const thumbUrl = offscreen.toDataURL('image/jpeg', 0.9)
           setCoverDataUrl(thumbUrl)
-          if (!activeBook.coverDataUrl) {
+          // Scratch quick-view books (see QuickViewWindow.jsx) aren't in the
+          // library — nothing to patch, and persisting would just rewrite
+          // the on-disk library unchanged every time a quick-view opens.
+          if (!activeBook.coverDataUrl && !activeBook.scratch) {
             useAppStore.getState().updateBook(activeBook.id, { coverDataUrl: thumbUrl })
             useAppStore.getState().persistLibrary()
           }
@@ -831,6 +834,33 @@ export default function PdfView() {
     }
     return null
   }
+  // Ref callback for the note/text-box editor popups below — both are
+  // position:fixed at a raw PDF-space-derived {left, top} with no bounds
+  // check, so an annotation placed near a page edge (a completely normal
+  // place to add one) could render its popup partially or fully off-screen.
+  // Same 8px viewport margin ContextMenu.jsx uses. Measures the REAL
+  // rendered rect rather than a guessed width, since the text-box editor is
+  // user-resizable (resize: 'both'). useCallback keeps this ref's identity
+  // stable across re-renders — every keystroke in the note/text-box
+  // textarea re-renders this component, and an unstable ref-callback
+  // identity would make React detach+reattach (re-firing this clamp) on
+  // every one of those, fighting an in-progress resize/reposition instead
+  // of only clamping once when the popup first mounts.
+  const clampToViewport = useCallback((el) => {
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    if (rect.right > window.innerWidth - 8) {
+      el.style.left = Math.max(8, window.innerWidth - rect.width - 8) + 'px'
+    } else if (rect.left < 8) {
+      el.style.left = '8px'
+    }
+    if (rect.bottom > window.innerHeight - 8) {
+      el.style.top = Math.max(8, window.innerHeight - rect.height - 8) + 'px'
+    } else if (rect.top < 8) {
+      el.style.top = '8px'
+    }
+  }, [])
+
   function commitNoteText() {
     if (!editingNote) return
     persistAnnotations(updateAnnotation(annotations, currentPageKey, editingNote.id, { text: editingNote.text }))
@@ -1240,7 +1270,9 @@ export default function PdfView() {
               {editingNote && canvasRef.current && (() => {
                 const box = canvasRef.current.getBoundingClientRect()
                 return createPortal(
-                  <div onClick={e => e.stopPropagation()} style={{
+                  <div onClick={e => e.stopPropagation()}
+                    ref={clampToViewport}
+                    style={{
                     position:'fixed', left: box.left + editingNote.x + 12, top: Math.max(4, box.top + editingNote.y - 8), zIndex:9999, width:200,
                     background:'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
                     backdropFilter:'blur(14px)', WebkitBackdropFilter:'blur(14px)',
@@ -1275,7 +1307,9 @@ export default function PdfView() {
               {editingText && canvasRef.current && (() => {
                 const box = canvasRef.current.getBoundingClientRect()
                 return createPortal(
-                  <div onClick={e => e.stopPropagation()} style={{ position:'fixed', left: box.left + editingText.x, top: box.top + editingText.y - 12, zIndex:9999 }}>
+                  <div onClick={e => e.stopPropagation()}
+                    ref={clampToViewport}
+                    style={{ position:'fixed', left: box.left + editingText.x, top: box.top + editingText.y - 12, zIndex:9999 }}>
                     <textarea ref={boxTextareaRef} rows={2} value={editingText.text}
                       onChange={e => {
                         const text = e.target.value

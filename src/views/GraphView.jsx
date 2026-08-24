@@ -107,7 +107,6 @@ function headerBtn(active = false) {
 export default function GraphView() {
   const paneTabId      = useContext(PaneContext)
   const navigate       = useAppStore(s => s.navigate)
-  const setView        = useAppStore(s => s.setView)
   const notebooks      = useAppStore(s => s.notebooks)
   const library        = useAppStore(s => s.library)
   const sketchbooks    = useAppStore(s => s.sketchbooks)

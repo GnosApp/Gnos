@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { loadLibrary, saveLibrary, patchReadingProgress, loadNotebooksMeta, saveNotebooksMeta, loadPreferences, savePreferences, loadSketchbooksMeta, saveSketchbooksMeta, migrateBooksToFlat, migrateNotebooksToFolders, migrateSketchbooksToFolders, migrateSketchbooksToFlat, migrateAudiobooksToFlat, saveArchivePointer, loadArchivePointer, cleanupTrash, cleanupLegacyNotebookFiles, migrateNotebooksToFlat, migrateNotebookFoldersToIndex, migrateRootFilesToInternal, migrateTypeMetaCachesToInternal, migrateCachesToLocal, migrateCollectionMembershipToFolders, syncFolderCollections, getJSON, setJSON, loadCalendarEvents, saveCalendarEvents } from '@/lib/storage'
+import { loadLibrary, saveLibrary, patchReadingProgress, loadNotebooksMeta, saveNotebooksMeta, loadPreferences, savePreferences, loadSketchbooksMeta, saveSketchbooksMeta, migrateBooksToFlat, migrateNotebooksToFolders, migrateSketchbooksToFolders, migrateSketchbooksToFlat, migrateAudiobooksToFlat, saveArchivePointer, loadArchivePointer, cleanupTrash, cleanupLegacyNotebookFiles, migrateNotebooksToFlat, migrateNotebookFoldersToIndex, migrateRootFilesToInternal, migrateTypeMetaCachesToInternal, migrateCachesToLocal, migrateCollectionMembershipToFolders, syncFolderCollections, getJSON, setJSON, loadCalendarEvents, saveCalendarEvents, loadCalendars, saveCalendars } from '@/lib/storage'
 import { applyTheme, BUILT_IN_THEMES } from '@/lib/themes'
 import { makeId } from '@/lib/utils'
 
@@ -537,6 +537,31 @@ const useAppStore = create((set, get) => ({
   setCalendarEventsStore: (events) => set({ calendarEvents: events }),
   async persistCalendarEvents() { await saveCalendarEvents(get().calendarEvents) },
 
+  // ── Calendars (5.4 — multi-calendar support) ────────────────────────────────
+  // { id, name, color, visible }[]. Every event's `calendarId` (null/'default'
+  // for pre-existing events) should resolve to one of these; EventKit system
+  // calendars get their own entries too (grouped client-side by e.calendar —
+  // see Calendar.jsx's sysEvents effect), so a user can hide e.g. a noisy
+  // "Holidays" or "Work" macOS calendar the same way as an app-native one.
+  calendars: [],
+  setCalendars: (calendars) => { set({ calendars }); saveCalendars(calendars).catch(() => {}) },
+  addCalendar: (cal) => {
+    set(s => ({ calendars: [...s.calendars, cal] }))
+    saveCalendars(get().calendars).catch(() => {})
+  },
+  updateCalendar: (id, patch) => {
+    set(s => ({ calendars: s.calendars.map(c => c.id === id ? { ...c, ...patch } : c) }))
+    saveCalendars(get().calendars).catch(() => {})
+  },
+  removeCalendar: (id) => {
+    set(s => ({ calendars: s.calendars.filter(c => c.id !== id) }))
+    saveCalendars(get().calendars).catch(() => {})
+  },
+  toggleCalendarVisible: (id) => {
+    set(s => ({ calendars: s.calendars.map(c => c.id === id ? { ...c, visible: !c.visible } : c) }))
+    saveCalendars(get().calendars).catch(() => {})
+  },
+
   // ── Active audio book ────────────────────────────────────────────────────────
   activeAudioBook: null,
   setActiveAudioBook: (book) => set({ activeAudioBook: book }),
@@ -577,9 +602,17 @@ const useAppStore = create((set, get) => ({
   rememberPosition: true,
   defaultPlaybackSpeed: 1,
   // Calendar prefs
-  calendarStartHour: 7,
-  calendarEndHour: 21,
+  calendarStartHour: 0,
+  calendarEndHour: 24,
   calendarWeekStart: 0,
+  calendarTimeFormat: '12h', // '12h' | '24h'
+  // 'consistent' — fixed px-per-hour regardless of calendarStartHour/EndHour;
+  // wider ranges scroll instead of squeezing rows shorter. 'proportional' —
+  // the previous behavior, hour rows stretch/shrink to fit the visible
+  // container so the whole day range is always on screen without scrolling.
+  calendarHourSpacing: 'consistent',
+  defaultEventDuration: 60,   // minutes — new timed events prefill to this length
+  defaultReminderMinutes: null, // minutes before event, null = no reminder (5.1 not yet built)
   // Cross-tab notebook content sync — holds the most recently saved text per notebook id
   // so other tabs showing the same notebook can detect and apply the new content.
   notebookContentCache: {},
@@ -662,6 +695,16 @@ const useAppStore = create((set, get) => ({
   // meant to outlive that one navigation.
   pendingGraphTab: null,
 
+  // Same one-shot-handoff shape as pendingGraphTab above: set by every
+  // "New Sketchbook"/"New Flashcard Deck" creation site (LibraryView's two
+  // AddPopup call sites, SideNav's own) right after the item is created, so
+  // its freshly-opened Edit dialog pops up prompting a real name instead of
+  // leaving it "Untitled Sketch"/"Untitled Deck" until a manual rename.
+  // Shape: { type: 'sketchbook' | 'flashcard', item } | null. Consumed once
+  // by LibraryView (the only place that renders the Edit dialogs) and
+  // cleared immediately after — never persisted.
+  pendingRename: null,
+
   // ── Mini audio player ────────────────────────────────────────────────────────
   miniAudioBook: null,
   miniAudioPlaying: false,
@@ -717,7 +760,9 @@ const useAppStore = create((set, get) => ({
         username = '', archivePath = '', onboardingComplete = false,
         collabColor = '#3b82f6', collabIcon = 'user',
         libSubFilter = 'all',
-        calendarStartHour = 7, calendarEndHour = 21, calendarWeekStart = 0,
+        calendarStartHour = 0, calendarEndHour = 24, calendarWeekStart = 0, calendarTimeFormat = '12h',
+        calendarHourSpacing = 'consistent',
+        defaultEventDuration = 60, defaultReminderMinutes = null,
         unifiedLibraryOrder = [], openOnCreate = true,
         enabledPluginIds = [],
         activeCollectionId = null,
@@ -734,7 +779,8 @@ const useAppStore = create((set, get) => ({
             rememberPosition, defaultPlaybackSpeed,
             ttsEnabled, ttsVoice, ttsSpeed, ttsRate, piperVoice,
             ollamaUrl, ollamaModel, username, collabColor, collabIcon, libSubFilter,
-            calendarStartHour, calendarEndHour, calendarWeekStart,
+            calendarStartHour, calendarEndHour, calendarWeekStart, calendarTimeFormat, calendarHourSpacing,
+            defaultEventDuration, defaultReminderMinutes,
             unifiedLibraryOrder, openOnCreate, enabledPluginIds, activeCollectionId,
             quickNoteDir, quickNoteFanEnabled, sidebarPinned,
             titlebarLayout: migrateTitlebarLayout(titlebarLayout, titlebarItems),
@@ -752,15 +798,22 @@ const useAppStore = create((set, get) => ({
     //           each (vs. N per-folder meta.json scans), so they resolve well
     //           before the ~350ms splash fades. May be slightly stale — Step 4
     //           reconciles. Never persisted. ──
-    const [fastLib, fastNb, fastSk, collections, flashcardDecks, calendarEvents] = await Promise.all([
+    const [fastLib, fastNb, fastSk, collections, flashcardDecks, calendarEvents, calendars] = await Promise.all([
       getJSON('library', []),
       getJSON('notebooks_meta', []),
       getJSON('sketchbooks_meta', []),
       getJSON('collections_meta', []),
       getJSON('flashcard_decks', []),
       loadCalendarEvents(),
+      loadCalendars(),
     ])
     getJSON('external_refs', []).then(refs => { if (Array.isArray(refs) && refs.length) set({ externalRefs: refs }) }).catch(() => {})
+    // A 'default' calendar always exists — pre-existing events (calendarId
+    // null/'default' from before this feature) resolve to it instead of
+    // silently disappearing once calendar visibility filtering is live.
+    const calendarsWithDefault = (calendars?.length)
+      ? calendars
+      : [{ id: 'default', name: 'Calendar', color: '#3B82F6', visible: true }]
     set({
       library:    (fastLib?.length) ? fastLib : [],
       notebooks:  (fastNb?.length)  ? fastNb  : SEED_NOTEBOOKS,
@@ -768,7 +821,9 @@ const useAppStore = create((set, get) => ({
       collections: collections ?? [],
       flashcardDecks: flashcardDecks ?? [],
       calendarEvents: calendarEvents ?? [],
+      calendars: calendarsWithDefault,
     })
+    if (!calendars?.length) saveCalendars(calendarsWithDefault).catch(() => {})
 
     // ── Step 3.5: relocate root-level bookkeeping into _internal/ BEFORE the
     //           reconcile pass below reads nb_index/sketches_index/etc. Must be
@@ -845,6 +900,43 @@ const useAppStore = create((set, get) => ({
     } catch (err) { console.debug('[Gnos] rescanNotebooks failed', err) }
   },
 
+  /** Re-read every on-disk collection this store owns and overwrite the live
+   *  state with it — the same "reconcile" reads init() does at Step 4, minus
+   *  the one-time migrations/seeds. Exists for the two-real-windows case (a
+   *  second WebviewWindow of the full app, e.g. via the dock's "New Window"):
+   *  each window has its own in-memory store hydrated from disk at its own
+   *  boot time, with no live sync between them, so edits made in one window
+   *  are invisible in the other until something re-reads disk. This is that
+   *  re-read — called on window focus (App.jsx), throttled the same way
+   *  rescanNotebooks already was, so switching back to a window you'd left
+   *  picks up whatever the OTHER window saved while you were gone. It is
+   *  still a last-write-wins race if both windows are edited at the same
+   *  moment rather than one-at-a-time — this narrows that window, it doesn't
+   *  close it. Superset of rescanNotebooks; call this instead of that one
+   *  from anywhere that wants the full picture, not just notebooks. */
+  async refreshFromDisk() {
+    try {
+      const [library, notebooks, sketchbooks, collections, flashcardDecks, calendarEvents, calendars] = await Promise.all([
+        loadLibrary(),
+        loadNotebooksMeta(),
+        loadSketchbooksMeta(),
+        getJSON('collections_meta', []),
+        getJSON('flashcard_decks', []),
+        loadCalendarEvents(),
+        loadCalendars(),
+      ])
+      set({
+        ...(library?.length ? { library } : {}),
+        ...(notebooks?.length ? { notebooks } : {}),
+        ...(sketchbooks?.length ? { sketchbooks } : {}),
+        ...(collections?.length ? { collections } : {}),
+        ...(flashcardDecks ? { flashcardDecks } : {}),
+        ...(calendarEvents ? { calendarEvents } : {}),
+        ...(calendars?.length ? { calendars } : {}),
+      })
+    } catch (err) { console.debug('[Gnos] refreshFromDisk failed', err) }
+  },
+
   async persistLibrary() {
     await saveLibrary(get().library)
   },
@@ -875,7 +967,8 @@ const useAppStore = create((set, get) => ({
       username: s.username, archivePath: s.archivePath, onboardingComplete: s.onboardingComplete,
       collabColor: s.collabColor, collabIcon: s.collabIcon,
       libSubFilter: s.libSubFilter,
-      calendarStartHour: s.calendarStartHour, calendarEndHour: s.calendarEndHour, calendarWeekStart: s.calendarWeekStart,
+      calendarStartHour: s.calendarStartHour, calendarEndHour: s.calendarEndHour, calendarWeekStart: s.calendarWeekStart, calendarTimeFormat: s.calendarTimeFormat, calendarHourSpacing: s.calendarHourSpacing,
+      defaultEventDuration: s.defaultEventDuration, defaultReminderMinutes: s.defaultReminderMinutes,
       unifiedLibraryOrder: s.unifiedLibraryOrder, openOnCreate: s.openOnCreate,
       enabledPluginIds: s.enabledPluginIds,
       activeCollectionId: s.activeCollectionId,

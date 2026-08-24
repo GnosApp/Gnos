@@ -22,9 +22,6 @@ async function speak(text, voice, rate) {
   stop()
   const wavPath = await _api.invoke('piper_speak', { text, voice, speed: rate })
   return new Promise((resolve, reject) => {
-    const { convertFileSrc } = window.__TAURI_INTERNALS__
-      ? { convertFileSrc: (p) => window.__TAURI_INTERNALS__.convertFileSrc(p) }
-      : { convertFileSrc: (p) => p }
     // Use dynamic import to get convertFileSrc cleanly
     import('@tauri-apps/api/core').then(({ convertFileSrc: cfs }) => {
       _audioEl = new Audio(cfs(wavPath))

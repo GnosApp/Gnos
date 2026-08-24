@@ -49,6 +49,23 @@ const SECTIONS = [
   { id: 'shortcuts',  label: 'Shortcuts',  icon: <Keyboard size={15} strokeWidth={1.3} /> },
 ]
 
+// Small static list of common country codes for the Holidays import picker
+// (5.11) — bundled with the app rather than fetched from Nager.Date's
+// /AvailableCountries endpoint, so opening Settings never touches the
+// network on its own; only clicking "Import Holidays…" does.
+const HOLIDAY_COUNTRIES = [
+  { code: 'US', label: 'United States' }, { code: 'GB', label: 'United Kingdom' },
+  { code: 'CA', label: 'Canada' }, { code: 'AU', label: 'Australia' },
+  { code: 'DE', label: 'Germany' }, { code: 'FR', label: 'France' },
+  { code: 'ES', label: 'Spain' }, { code: 'IT', label: 'Italy' },
+  { code: 'NL', label: 'Netherlands' }, { code: 'IE', label: 'Ireland' },
+  { code: 'SE', label: 'Sweden' }, { code: 'NO', label: 'Norway' },
+  { code: 'DK', label: 'Denmark' }, { code: 'FI', label: 'Finland' },
+  { code: 'JP', label: 'Japan' }, { code: 'IN', label: 'India' },
+  { code: 'BR', label: 'Brazil' }, { code: 'MX', label: 'Mexico' },
+  { code: 'NZ', label: 'New Zealand' }, { code: 'ZA', label: 'South Africa' },
+]
+
 // Keyboard shortcut reference — grouped. `keys` render as individual <kbd> chips.
 const SHORTCUT_GROUPS = [
   { title: 'Windows & Navigation', items: [
@@ -186,12 +203,28 @@ export default function SettingsWindowView() {
   const [ready, setReady] = useState(false)
   const [plugins, setPlugins] = useState([])
   const [syntaxTab, setSyntaxTab] = useState('formatting')
+  const [holidayCountry, setHolidayCountry] = useState('US')
+  const [holidayImporting, setHolidayImporting] = useState(false)
 
   const s = useAppStore()
 
   function pref(key, value) {
     useAppStore.setState({ [key]: value })
     useAppStore.getState().persistPreferences().then(broadcast)
+  }
+
+  // One explicit click, one fetch, done — no stored subscription, no
+  // background refresh. Emits a Tauri event since the calendar that
+  // actually holds the import logic lives in the main window, a separate
+  // webview from this Settings window (see Calendar.jsx's matching
+  // listen('gnos:import-holidays', …)).
+  async function importHolidays() {
+    setHolidayImporting(true)
+    try {
+      const { emit } = await import('@tauri-apps/api/event')
+      await emit('gnos:import-holidays', holidayCountry)
+    } catch { /* not in tauri */ }
+    setTimeout(() => setHolidayImporting(false), 1200)
   }
 
   function setTheme(key) {
@@ -497,7 +530,13 @@ export default function SettingsWindowView() {
         )}
 
         {section === 'calendar' && (
+          <>
           <Group title="Day view">
+            <Row label="Time format">
+              <Select value={s.calendarTimeFormat || '12h'} onChange={v => pref('calendarTimeFormat', v)} options={[
+                { value: '12h', label: '12-hour (1:00 PM)' }, { value: '24h', label: '24-hour (13:00)' },
+              ]} />
+            </Row>
             <Row label="Day starts at">
               <Select value={String(s.calendarStartHour)} onChange={v => pref('calendarStartHour', parseInt(v))}
                 options={Array.from({ length: 13 }, (_, i) => ({ value: String(i), label: `${i}:00` }))} />
@@ -506,12 +545,44 @@ export default function SettingsWindowView() {
               <Select value={String(s.calendarEndHour)} onChange={v => pref('calendarEndHour', parseInt(v))}
                 options={Array.from({ length: 12 }, (_, i) => ({ value: String(i + 13), label: `${i + 13}:00` }))} />
             </Row>
-            <Row label="Week starts on" last>
+            <Row label="Week starts on">
               <Select value={String(s.calendarWeekStart)} onChange={v => pref('calendarWeekStart', parseInt(v))} options={[
                 { value: '0', label: 'Sunday' }, { value: '1', label: 'Monday' },
               ]} />
             </Row>
+            <Row label="Hour spacing" last>
+              <Select value={s.calendarHourSpacing || 'consistent'} onChange={v => pref('calendarHourSpacing', v)} options={[
+                { value: 'consistent', label: 'Consistent (scroll to see more)' },
+                { value: 'proportional', label: 'Proportional (fit whole day, no scroll)' },
+              ]} />
+            </Row>
           </Group>
+          <Group title="New events">
+            <Row label="Default duration">
+              <Select value={String(s.defaultEventDuration ?? 60)} onChange={v => pref('defaultEventDuration', parseInt(v))} options={[
+                { value: '15', label: '15 min' }, { value: '30', label: '30 min' }, { value: '45', label: '45 min' },
+                { value: '60', label: '1 hour' }, { value: '90', label: '1.5 hours' }, { value: '120', label: '2 hours' },
+              ]} />
+            </Row>
+            <Row label="Default reminder" last>
+              <Select value={String(s.defaultReminderMinutes ?? '')} onChange={v => pref('defaultReminderMinutes', v === '' ? null : parseInt(v))} options={[
+                { value: '', label: 'None' }, { value: '0', label: 'At time of event' }, { value: '5', label: '5 min before' },
+                { value: '15', label: '15 min before' }, { value: '60', label: '1 hour before' }, { value: '1440', label: '1 day before' },
+              ]} />
+            </Row>
+          </Group>
+          <Group title="Holidays">
+            <Row label="Country" desc="One-time import — no background refresh or subscription. Click again next year for updated dates.">
+              <Select value={holidayCountry} onChange={setHolidayCountry}
+                options={HOLIDAY_COUNTRIES.map(c => ({ value: c.code, label: c.label }))} />
+            </Row>
+            <Row label="Import" last>
+              <button className="sw-btn" onClick={importHolidays} disabled={holidayImporting}>
+                {holidayImporting ? 'Importing…' : 'Import Holidays…'}
+              </button>
+            </Row>
+          </Group>
+          </>
         )}
 
         {section === 'archive' && (

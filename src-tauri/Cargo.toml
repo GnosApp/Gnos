@@ -42,4 +42,4 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSDate", "NSString", "NSArray", "NSCalendar", "NSTimeZone", "NSURL", "NSGeometry", "objc2-core-foundation"] }
 objc2-event-kit = { version = "0.3", features = ["EKEventStore", "EKEvent", "EKCalendarItem", "EKCalendar", "EKTypes", "EKParticipant"] }
 block2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSSharingService", "NSView", "NSResponder"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSSharingService", "NSView", "NSResponder", "NSApplication", "NSMenu", "NSMenuItem"] }

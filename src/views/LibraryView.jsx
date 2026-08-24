@@ -4,7 +4,7 @@ import { PaneContext } from '@/lib/PaneContext'
 import useAppStore from '@/store/useAppStore'
 import { generateCoverColor, makeId } from '@/lib/utils'
 import { importBooks, importAudioFile, importAudioFolder } from '@/lib/bookImport'
-import { loadReadingLog, loadNotebookContent, resetBaseDir, saveCalendarEvents, loadKanbanBoards, saveKanbanBoards } from '@/lib/storage'
+import { loadReadingLog, loadNotebookContent, resetBaseDir, loadKanbanBoards, saveKanbanBoards } from '@/lib/storage'
 import Toast from '@/components/ui/Toast'
 import { UniversalSettingsModal } from '@/components/SideNav'
 import { ContextMenu } from '@/components/ContextMenu'
@@ -14,7 +14,7 @@ import { CollectionFace } from '@/lib/collectionIcons'
 import { useIsMobile } from '@/lib/useIsMobile'
 import ProfileContent from '@/components/ProfileContent'
 import { FullCalendar } from '@/components/Calendar'
-import { AlignLeft, Archive, ArrowDownAZ, ArrowDownWideNarrow, ArrowRight, ArrowUpDown, ArrowUpWideNarrow, AudioLines, Book, Calendar, Check, ChevronRight, Clock, Ellipsis, Flag, Folder, GripVertical, ImagePlus, Layers, Link as LinkIcon, ListFilter, MessageSquare, Music, NotebookText, Palette, Pencil, Play, Plus, Search, Square, SquarePen, Star, StickyNote, Tag, Trash2, Type, User, Volume2, Waypoints, X, Zap } from 'lucide-react'
+import { AlignLeft, Archive, ArrowDownAZ, ArrowDownWideNarrow, ArrowRight, ArrowUpDown, ArrowUpWideNarrow, AudioLines, BarChart3, Book, Calendar, Check, ChevronRight, Clock, Ellipsis, Flag, Folder, GripVertical, ImagePlus, Layers, Link as LinkIcon, ListFilter, MessageSquare, Music, NotebookText, Palette, Pencil, Play, Plus, Search, Square, SquarePen, Star, StickyNote, Tag, Trash2, Type, User, Volume2, Waypoints, X, Zap } from 'lucide-react'
 import QuickAccess from '@/components/QuickAccess'
 export { FullCalendar } // back-compat for existing imports
 
@@ -232,7 +232,7 @@ function StreakFooter({ streakDays = 0, weekActivity = [false,false,false,false,
 // ─────────────────────────────────────────────────────────────────────────────
 const NB_COLORS  = ['#2d1b69','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#6b3fa0','#2e7d32','#c0392b','#00838f']
 const COLLECTION_COLORS = ['#388bfd', '#e05c7a', '#4a7c3f', '#e8922a', '#8250df', '#f0883e', '#56d4dd']
-function EditItemModal({ heading, item, fields, colors = NB_COLORS, onSave, onClose }) {
+export function EditItemModal({ heading, item, fields, colors = NB_COLORS, onSave, onClose }) {
   const has = f => fields.includes(f)
   const [title, setTitle]             = useState(item.title ?? item.name ?? '')
   const [author, setAuthor]           = useState(item.author || '')
@@ -388,7 +388,7 @@ Can't find <strong style={{ color: 'var(--text)' }}>{book.title}</strong>'s <cod
   )
 }
 
-export function SearchDropdown({ query, library, notebooks, sketchbooks, flashcardDecks, onOpenBook, onOpenAudio, onOpenNotebook, onOpenSketchbook, onOpenDeck, onClose, onDevCommand, onOpenGraph, onOpenCalendar, onOpenKanban, onReset }) {
+export function SearchDropdown({ query, library, notebooks, sketchbooks, flashcardDecks, onOpenBook, onOpenAudio, onOpenNotebook, onOpenSketchbook, onOpenDeck, onClose, onDevCommand, onOpenGraph, onOpenCalendar, onReset }) {
   const q = query.trim().toLowerCase()
   if (!q) return null
 
@@ -474,7 +474,7 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
       <div className="search-dropdown">
         <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text)' }}>Reader Profiling</div>
         {row('on', '/perf on', 'Start measuring page flips + chapter loads', <Play size={16} strokeWidth={1.8} color="white" />, 'linear-gradient(135deg,#1a4a3e,#2ecc71)')}
-        {row('report', '/perf report', 'Show results on screen + save to archive', '📊', 'linear-gradient(135deg,#1a3a6e,#4a90e2)')}
+        {row('report', '/perf report', 'Show results on screen + save to archive', <BarChart3 size={16} strokeWidth={1.8} color="white" />, 'linear-gradient(135deg,#1a3a6e,#4a90e2)')}
         {row('off', '/perf off', 'Stop measuring, hide the overlay', <Square size={16} strokeWidth={1.8} color="white" />, 'linear-gradient(135deg,#4a4a4a,#888)')}
       </div>
     )
@@ -615,8 +615,8 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
             }}>
               {item.coverDataUrl
                 ? <img src={item.coverDataUrl} alt="" style={{ width:'100%',height:'100%',objectFit:'cover',borderRadius:4 }} />
-                : <span style={{ fontSize: 8, color: 'rgba(255,255,255,0.45)', fontWeight: 700 }}>
-                    {isAudio ? '♪' : ''}
+                : <span style={{ display: 'inline-flex', color: 'rgba(255,255,255,0.45)' }}>
+                    {isAudio && <Music size={9} strokeWidth={2} />}
                   </span>
               }
             </div>
@@ -663,7 +663,6 @@ function formatDueBadgeLib(iso) {
     const now = new Date()
     const diffMs = d - now
     const diffD = Math.floor(Math.abs(diffMs) / (1000 * 60 * 60 * 24))
-    const diffH = Math.floor(Math.abs(diffMs) / (1000 * 60 * 60))
     const dateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
     // Show time component if not midnight
     const h = d.getHours(), m = d.getMinutes()
@@ -887,34 +886,6 @@ function StarRating({ value, onChange }) {
 // ─────────────────────────────────────────────────────────────────────────────
 // ProfileModal
 // ─────────────────────────────────────────────────────────────────────────────
-/** Parse /todo blocks from a notebook's content text. Returns array of { listName, items } */
-function extractTodosFromText(text) {
-  if (!text) return []
-  const lines = text.split('\n')
-  const lists = []
-  let i = 0
-  while (i < lines.length) {
-    const m = lines[i].match(/^\/todo(?::(.*))?$/)
-    if (m) {
-      const listName = (m[1] || "Todo's").trim()
-      const items = []
-      let j = i + 1
-      while (j < lines.length && /^\s*[-*+]\s\[[ xX]\]/.test(lines[j])) {
-        const checked = /\[[xX]\]/.test(lines[j])
-        const raw = lines[j].replace(/^\s*[-*+]\s\[[ xX]\]\s*/, '')
-        const parts = raw.split(':').map(s => s.trim())
-        items.push({ text: parts[0] || raw, checked, dateStr: parts[1] || '', timeStr: parts[2] || '' })
-        j++
-      }
-      if (items.length) lists.push({ listName, items })
-      i = j
-    } else {
-      i++
-    }
-  }
-  return lists
-}
-
 /** Parse /habits blocks from a notebook's content text. Returns array of habit data objects. */
 function extractHabitsFromText(text) {
   if (!text) return []
@@ -1243,11 +1214,6 @@ export function KanbanBoard() {
     persist({...board,columns:board.columns.map(c=>c.id===colId?{...c,cards:c.cards.filter(cd=>cd.id!==cardId)}:c)})
     setEditingCard(null)
   }
-  const updateCardColor = (colId, cardId, color) => {
-    persist({...board,columns:board.columns.map(c=>c.id===colId?{...c,cards:c.cards.map(cd=>cd.id===cardId?{...cd,color}:cd)}:c)})
-    setInlineColor(null)
-  }
-
   useEffect(() => {
     if (!board) return
     const getDropTarget = (clientX, clientY) => {
@@ -1524,10 +1490,8 @@ function ProfileModal({ onClose }) {
   const notebooks          = useAppStore(s => s.notebooks)
   const username           = useAppStore(s => s.username)
   const navigate           = useAppStore(s => s.navigate)
-  const storeCalendarEvents = useAppStore(s => s.calendarEvents)
 
   const [profileTab,   setProfileTab]   = useState('stats')
-  const [todoLists,    setTodoLists]    = useState([])
   const [todosLoaded,  setTodosLoaded]  = useState(false)
   const [calendarEvents, setCalendarEvents] = useState({})
   const [habitBlocks,  setHabitBlocks]  = useState([])
@@ -1597,21 +1561,18 @@ function ProfileModal({ onClose }) {
     if ((profileTab !== 'calendar') || todosLoaded) return
     setTodosLoaded(true)
     ;(async () => {
-      const all = [], allCals = []
+      const allCals = []
       for (const nb of notebooks) {
         try {
           const raw = await loadNotebookContent(nb.id)
           if (!raw) continue
           const text = typeof raw === 'string' ? raw.replace(/^# .+\n/, '') : ''
-          const lists = extractTodosFromText(text)
-          lists.forEach(l => all.push({ notebookTitle: nb.title, ...l }))
           const cals = extractCalendarsFromText(text)
           allCals.push(...cals)
           const taskEvts = extractTaskDueDatesFromText(text)
           if (Object.keys(taskEvts).length) allCals.push({ title: 'Tasks', events: taskEvts })
         } catch { /* skip */ }
       }
-      setTodoLists(all)
       setCalendarEvents(mergeCalendarEvents(allCals))
     })()
   }, [profileTab, todosLoaded, notebooks])
@@ -1813,8 +1774,8 @@ function DevOnboardingPreview({ onClose }) {
         <button onClick={onClose} style={{
           background: 'rgba(255,255,255,0.2)', border: 'none', color: '#fff',
           borderRadius: 4, padding: '1px 8px', cursor: 'pointer', fontSize: 11,
-          fontWeight: 700, fontFamily: 'inherit',
-        }}>✕ Exit</button>
+          fontWeight: 700, fontFamily: 'inherit', display: 'inline-flex', alignItems: 'center', gap: 3,
+        }}><X size={11} strokeWidth={2} /> Exit</button>
       </div>
       {/* Real OnboardingView shifted down by banner height, side-effects patched */}
       <div style={{ flex: 1, marginTop: 27 }}>
@@ -1897,7 +1858,7 @@ function TypeFilterBtn({ typeFilter, setTypeFilter }) {
           background: 'var(--surfaceAlt)',
           border: '1px solid var(--border)',
           boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
-          borderRadius: 10, overflow: 'hidden', minWidth: 150, zIndex: 9300 }}>
+          borderRadius: 10, overflow: 'hidden', minWidth: 150, zIndex: 'var(--z-popover)' }}>
           {TYPE_FILTER_CYCLE.map(t => (
             <button key={t} onMouseDown={e => { e.preventDefault(); setTypeFilter(t); setDropOpen(false) }}
               style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 14px', border: 'none', background: 'none', width: '100%', cursor: 'pointer', textAlign: 'left', fontSize: 13, fontFamily: 'inherit', color: typeFilter === t ? 'var(--accent)' : 'var(--text)' }}>
@@ -1958,7 +1919,7 @@ function SortFilterBtn({ sortBy, setSortBy, sortDir, setSortDir }) {
           : <ArrowUpDown size={14} strokeWidth={1.6} />}
       </button>
       {dropOpen && (
-        <div style={{ position: 'absolute', top: 'calc(100% + 12px)', right: 0, background: 'var(--surfaceAlt)', border: '1px solid var(--border)', boxShadow: '0 8px 24px rgba(0,0,0,0.28)', borderRadius: 10, overflow: 'hidden', minWidth: 170, zIndex: 9300 }}>
+        <div style={{ position: 'absolute', top: 'calc(100% + 12px)', right: 0, background: 'var(--surfaceAlt)', border: '1px solid var(--border)', boxShadow: '0 8px 24px rgba(0,0,0,0.28)', borderRadius: 10, overflow: 'hidden', minWidth: 170, zIndex: 'var(--z-popover)' }}>
           {Object.keys(SORT_META).map(key => {
             const Icon = SORT_META[key].icon
             return (
@@ -2001,10 +1962,6 @@ export default function LibraryView() {
   const removeNotebook  = useAppStore(s => s.removeNotebook)
   const removeSketchbook = useAppStore(s => s.removeSketchbook)
   const addBook         = useAppStore(s => s.addBook)
-  const reorderLibrary        = useAppStore(s => s.reorderLibrary)
-  const reorderNotebooks      = useAppStore(s => s.reorderNotebooks)
-  const reorderSketchbooks    = useAppStore(s => s.reorderSketchbooks)
-  const reorderFlashcardDecks = useAppStore(s => s.reorderFlashcardDecks)
   const persistLibrary  = useAppStore(s => s.persistLibrary)
   const updateBook      = useAppStore(s => s.updateBook)
   const addNotebook      = useAppStore(s => s.addNotebook)
@@ -2031,7 +1988,6 @@ export default function LibraryView() {
   const setArchivePath        = useAppStore(s => s.setArchivePath)
   const persistPreferences    = useAppStore(s => s.persistPreferences)
   const unifiedLibraryOrder   = useAppStore(s => s.unifiedLibraryOrder)
-  const setUnifiedLibraryOrder = useAppStore(s => s.setUnifiedLibraryOrder)
   const openOnCreate          = useAppStore(s => s.openOnCreate)
 
   // Streak data (hoisted from StreakFooter so mobile header can use it)
@@ -2053,6 +2009,7 @@ export default function LibraryView() {
   const [editBookMeta, setEditBookMeta] = useState(null)
   const [editNb,     setEditNb]     = useState(null)
   const [editSb,     setEditSb]     = useState(null)
+  const [editDeck,   setEditDeck]   = useState(null)
   const [editCol,    setEditCol]    = useState(null)
   // Epub whose kept .epub source file went missing (A86) — opening it prompts
   // to remove the book instead of navigating into a broken reader.
@@ -2274,7 +2231,7 @@ export default function LibraryView() {
         setDropId(null)
       }
     }
-    function onUp(e) {
+    function onUp() {
       const d = dragRef.current
       const drop = dropRef.current
       dropRef.current = null
@@ -2647,6 +2604,7 @@ export default function LibraryView() {
     setMenu({ x: e.clientX, y: e.clientY, items: [
       { label: 'Open',            icon: ICON_CARDS, action: () => openFlashcardDeck(deck) },
       { label: 'Open in New Tab', icon: ICON_NEWTAB,  action: () => openFlashcardDeckInNewTab(deck) },
+      { label: 'Edit…',           icon: ICON_EDIT,   action: () => setEditDeck(deck) },
       { label: 'Delete', icon: ICON_TRASH, danger: true, action: () => {
         removeDeck(deck.id)
         persistFlashcardDecks()
@@ -2834,10 +2792,12 @@ export default function LibraryView() {
           ) : (
             <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:10,paddingTop:60,paddingBottom:40}}>
               <button className="lib-empty-plus" onClick={() => {
+                const COLORS = ['#6b3fa0','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#2e7d32','#c0392b']
                 const deck = { id: makeId('deck'), title: 'Untitled Deck', cards: [], color: COLORS[Math.floor(flashcardDecks.length % COLORS.length)], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
                 addDeck(deck)
                 useAppStore.getState().persistFlashcardDecks?.()
                 openFlashcardDeck(deck)
+                useAppStore.setState({ pendingRename: { type: 'flashcard', item: deck } })
               }}>
                 <Plus size={28} strokeWidth={2.5} />
               </button>
@@ -3568,7 +3528,7 @@ export default function LibraryView() {
                   <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--textDim)', whiteSpace: 'nowrap' }}>
                     Filter: {{ book: 'Books', audio: 'Audio', notebook: 'Notes', sketchbook: 'Sketches', flashcard: 'Cards', quicknotes: 'Quicknotes' }[typeFilter] || typeFilter}
                   </span>
-                  <button onClick={() => setTypeFilter('all')} style={{ width: 14, height: 14, borderRadius: 3, border: 'none', background: 'none', color: 'var(--textDim)', cursor: 'pointer', fontSize: 10, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>✕</button>
+                  <button onClick={() => setTypeFilter('all')} style={{ width: 14, height: 14, borderRadius: 3, border: 'none', background: 'none', color: 'var(--textDim)', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={11} strokeWidth={1.8} /></button>
                 </div>
               )}
             </div>
@@ -3627,6 +3587,19 @@ export default function LibraryView() {
             persistSketchbooks().catch(e => console.warn('[Library] persist failed:', e))
           }} />
       )}
+      {editDeck && (
+        <EditItemModal heading="Edit Flashcard Deck" item={editDeck} fields={['color']}
+          onClose={() => setEditDeck(null)}
+          onSave={({ coverColor, ...changes }) => {
+            // Deck cover color lives in `deck.color`, unlike every other item
+            // type here (`coverColor`) — EditItemModal always writes
+            // `coverColor`, so translate it on the way out instead of
+            // teaching the shared modal a per-type field name.
+            useAppStore.getState().updateDeck(editDeck.id, { ...changes, ...(coverColor !== undefined ? { color: coverColor } : {}) })
+            setEditDeck(null)
+            persistFlashcardDecks().catch(e => console.warn('[Library] persist failed:', e))
+          }} />
+      )}
       {editBook && (
         <EditItemModal heading="Edit Audiobook" item={editBook} fields={['author','color','image']}
           onClose={() => setEditBook(null)}
@@ -3682,6 +3655,7 @@ export default function LibraryView() {
             addSketchbook(sb); persistSketchbooks()
             if (activeCollectionId) { addToCollection(activeCollectionId, sb.id); persistCollections() }
             setActiveSketchbook(sb); setView('sketchbook')
+            useAppStore.setState({ pendingRename: { type: 'sketchbook', item: sb } })
           }}
           onNewFlashcardDeck={() => {
             const COLORS = ['#6b3fa0','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#2e7d32','#c0392b']
@@ -3689,6 +3663,7 @@ export default function LibraryView() {
             addDeck(deck); persistFlashcardDecks()
             if (activeCollectionId) { addToCollection(activeCollectionId, deck.id); persistCollections() }
             setActiveFlashcardDeck(deck); setView('flashcard')
+            useAppStore.setState({ pendingRename: { type: 'flashcard', item: deck } })
           }}
           onNewCollection={() => {
             const col = { id: makeId('col'), name: 'New Collection', items: [], color: COLLECTION_COLORS[collections.length % COLLECTION_COLORS.length], createdAt: new Date().toISOString() }
@@ -3741,6 +3716,7 @@ export default function LibraryView() {
                   if (paneTabId) useAppStore.getState().updateTab(paneTabId, { view: 'sketchbook', activeSketchbook: sb })
                   setView('sketchbook')
                 }
+                useAppStore.setState({ pendingRename: { type: 'sketchbook', item: sb } })
               }}
               onNewFlashcardDeck={() => {
                 const COLORS = ['#6b3fa0','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#2e7d32','#c0392b']
@@ -3753,6 +3729,7 @@ export default function LibraryView() {
                   if (paneTabId) useAppStore.getState().updateTab(paneTabId, { view: 'flashcard', activeFlashcardDeck: deck })
                   setView('flashcard')
                 }
+                useAppStore.setState({ pendingRename: { type: 'flashcard', item: deck } })
               }}
               onNewCollection={() => {
                 const col = { id: makeId('col'), name: 'New Collection', items: [], color: COLLECTION_COLORS[collections.length % COLLECTION_COLORS.length], createdAt: new Date().toISOString() }

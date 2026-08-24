@@ -54,6 +54,11 @@ body {
   --z-mobile-tab-switcher: 9200;
   --z-tabs-view: 9500;
   --z-popover: 9999;
+  /* Above every modal in the app (including SideNav's two 20000 full-screen
+     backdrops, which predate this token scale and sit outside it) — a toast
+     is transient, self-dismissing feedback for a real action, and should
+     never render invisibly behind whatever modal happens to be open. */
+  --z-toast: 30000;
 
   /* ── Default translucent surface (dark theme; overridden per theme via JS) ── */
   --surfaceTranslucent: rgba(22, 27, 34, 0.85);
@@ -601,7 +606,7 @@ button { font-family: inherit; }
 .btn-reader-icon:hover { background: var(--surfaceAlt); color: var(--text); border-color: var(--accent); }
 .btn-reader-icon.playing { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); border-color: var(--accent); }
 
-.dropdown { position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: 12px; min-width: 280px; max-width: 380px; max-height: 420px; overflow-y: auto; z-index: 200; text-align: left; }
+.dropdown { position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: 12px; min-width: 280px; max-width: 380px; max-height: 420px; overflow-y: auto; z-index: var(--z-floating-chrome); text-align: left; }
 .dropdown-header { padding: 12px 16px 10px; border-bottom: 1px solid var(--borderSubtle); position: sticky; top: 0; background: color-mix(in srgb, var(--surfaceAlt) 90%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); z-index: 1; }
 .drop-title { font-size: 13px; font-weight: 700; font-family: var(--font-serif); line-height: 1.3; margin-bottom: 2px; }
 .drop-stats { font-size: 11px; color: var(--textDim); margin-bottom: 8px; }
@@ -615,7 +620,7 @@ button { font-family: inherit; }
 .chapter-item .ch-pgs, .chapter-item .ch-sub { font-size: 10px; color: var(--textDim); }
 .chapter-item .ch-sub { margin-top: 1px; }
 
-.settings-panel { position: fixed; right: 16px; top: 56px; width: 260px; background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: 10px; padding: 18px; z-index: 200; max-height: calc(100vh - 80px); overflow-y: auto; }
+.settings-panel { position: fixed; right: 16px; top: 56px; width: 260px; background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: 10px; padding: 18px; z-index: var(--z-floating-chrome-above); max-height: calc(100vh - 80px); overflow-y: auto; }
 .settings-panel .gnos-slider { width: 100%; }
 .settings-panel .gnos-select { width: 100%; }
 
@@ -2477,7 +2482,7 @@ body.zen-active .nb-content-wrap {
 .ap-main {
   flex: 1; display: flex; flex-direction: column;
   align-items: center; justify-content: center;
-  padding: 40px 60px; gap: 22px; overflow: hidden;
+  padding: 40px 60px 132px; gap: 22px; overflow: hidden;
   background: var(--readerBg, var(--bg));
 }
 
@@ -2512,19 +2517,36 @@ body.zen-active .nb-content-wrap {
   font-size: 13.5px; color: var(--textMuted);
   font-family: var(--font-ui);
 }
-.ap-track-chapter {
-  font-size: 11px; color: var(--textDim);
-  font-family: var(--font-ui); margin-top: 6px;
-  letter-spacing: 0.03em; text-align: left;
-  display: inline-block; cursor: pointer; background: none; border: none;
-  padding: 0; transition: color 0.15s;
+/* Progress furniture (4.5) — quiet bottom-right corner caption, exactly the
+   .reader-pagesleft treatment (dim, no chrome, low z, doesn't compete with
+   the transport pill below it). Sits just above the pill. */
+.ap-pagesleft {
+  position: fixed; right: 24px; bottom: 96px;
+  font-size: 10.5px; color: var(--textDim); opacity: 0.75;
+  z-index: 1099; white-space: nowrap; letter-spacing: 0.02em;
+  background: none; border: none; cursor: pointer; padding: 0;
+  font-family: var(--font-ui); transition: opacity 0.15s;
 }
-.ap-track-chapter:hover { color: var(--textMuted); }
+.ap-pagesleft:hover { opacity: 1; }
+
+/* Transport pill (4.3) — one floating bar fixed near the bottom of the
+   player, dark-squared-pill language matching .reader-footer/.library-footer
+   (inset margin from the viewport edges, var(--bg) surface, 8px radius,
+   1px border) rather than the previous full-width centered Apple-Music
+   stack. Fixed (like .ap-sidebar's aside) so it survives being beside the
+   chapters panel without needing layout coordination with .ap-layout. */
+.ap-transport-pill {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+  width: min(560px, calc(100vw - 48px)); z-index: 1098;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 20px 12px; box-shadow: 0 6px 24px rgba(0,0,0,0.22);
+  display: flex; flex-direction: column; gap: 8px;
+}
 
 /* Progress — flat, quiet, monochrome (Apple Music: no accent color on the bar) */
 .ap-progress-wrap {
   display: flex; align-items: center; gap: 12px;
-  width: 100%; max-width: 480px;
+  width: 100%;
 }
 .ap-time {
   font-size: 11.5px; color: var(--textDim);
@@ -2553,7 +2575,7 @@ body.zen-active .nb-content-wrap {
 
 /* Controls — flat monochrome transport row, Apple Music style (no colored/filled center button) */
 .ap-controls {
-  display: flex; align-items: center; gap: 18px;
+  display: flex; align-items: center; justify-content: center; gap: 18px;
 }
 .ap-ctrl-btn {
   background: none; border: none; color: var(--textMuted);

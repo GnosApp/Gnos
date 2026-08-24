@@ -13,7 +13,7 @@
 // further down this file for the full rationale.
 import { useState, useRef, useEffect, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Eye, Pencil } from 'lucide-react'
+import { Check, Eye, Pencil } from 'lucide-react'
 import { IconQuill, IconDefaults } from '@/components/icons'
 // NOTE: deliberately no `useAppStore` import here (removed 2026-08-19, Phase D,
 // PLAN_CONCURRENCY.md §18.6) — this file is shared with the web guest bundle,
@@ -1033,7 +1033,7 @@ export function makeMathCalcPlugin(cm, extraCompletionSources = []) {
 
   // Decorates updated result numbers with the shimmer animation class.
   const varResultDecoPlugin = ViewPlugin.fromClass(class {
-    constructor(view) { this.deco = Decoration.none }
+    constructor() { this.deco = Decoration.none }
     update(upd) {
       const updatedLines = upd.state.field(varUpdateField)
       if (!updatedLines.size) { this.deco = Decoration.none; return }
@@ -1102,7 +1102,7 @@ export function makeMathCalcPlugin(cm, extraCompletionSources = []) {
           // Guard: cancel any pending clear so rapid updates don't retrigger the animation
           clearTimeout(this._clearTimer)
           this._clearTimer = setTimeout(() => {
-            try { view.dispatch({ effects: [varUpdateEffect.of(new Set())] }) } catch {}
+            try { view.dispatch({ effects: [varUpdateEffect.of(new Set())] }) } catch { /* view destroyed */ }
           }, 1800)  // matches animation duration + buffer
         } catch { /* view destroyed */ }
       }, 0)
@@ -1129,7 +1129,7 @@ export function makeMathCalcPlugin(cm, extraCompletionSources = []) {
           let m
           while ((m = _numRE.exec(text)) !== null) {
             const s = pos + m.index
-            try { builder.add(s, s + m[0].length, _numMark) } catch {}
+            try { builder.add(s, s + m[0].length, _numMark) } catch { /* overlapping range — skip */ }
           }
           pos = line.to + 1
         }
@@ -1749,7 +1749,6 @@ export function blockToHtml(raw, notebooks, library, footnotesBuf, sketchbooks =
     const events = data.events || {}
     const titleText = data.title || 'Calendar'
     const today = new Date()
-    const todayKey = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`
     // Show next 7 days of events
     const days = []
     for (let i = 0; i < 7; i++) {
@@ -2160,7 +2159,7 @@ export function makeWikiDropdownPlugin(cm, _notebooks, _library, _sketchbooks, _
     },
     {
       key: 'Escape',
-      run: _view => {
+      run: () => {
         if (!shared.active) return false
         shared.active = false; shared.options = []
         onStateChange(null)
@@ -2205,7 +2204,6 @@ export function makePairInputHandler(cm) {
 
     // ── Selection → wrap it (like Obsidian) ─────────────────────────────
     if (!sel.empty) {
-      const selected = view.state.doc.sliceString(sel.from, sel.to)
       // Determine the wrapper based on what's already around the selection
       let open = text, close = WRAP_PAIRS[text]
       // If wrapping with * or _, check if we should use ** or *** based on context
@@ -2496,6 +2494,7 @@ export function makeSlashSource() {
     machinery('/linkf', 'Link a file'),
     machinery('/linkw', 'Link a webpage'),
     machinery('/linkv', 'Embed a video'),
+    machinery('/event', 'Quick-create a calendar event (e.g. /event Dentist tomorrow 2pm)'),
     snippet('/h1', 'Heading 1', '# '),
     snippet('/h2', 'Heading 2', '## '),
     snippet('/h3', 'Heading 3', '### '),
@@ -3411,7 +3410,7 @@ export function showDateTimePicker(anchorEl, currentDate, currentTime, onChange)
   const todayStr = `${todayD.getFullYear()}-${String(todayD.getMonth()+1).padStart(2,'0')}-${String(todayD.getDate()).padStart(2,'0')}`
   let selDate = currentDate || '', selTime = currentTime || ''
   let viewYear = todayD.getFullYear(), viewMonth = todayD.getMonth()
-  if (selDate) { try { const d = new Date(selDate + 'T00:00'); viewYear = d.getFullYear(); viewMonth = d.getMonth() } catch {} }
+  if (selDate) { try { const d = new Date(selDate + 'T00:00'); viewYear = d.getFullYear(); viewMonth = d.getMonth() } catch { /* malformed date — fall back to today */ } }
 
   const popup = document.createElement('div')
   popup.className = 'gnos-dtp'
@@ -4646,7 +4645,6 @@ export class TableWidget {
           return
         }
         // Otherwise navigate to previous cell, cursor at end
-        const cols = rowCells.length
         let nRow = rowIdx, nCol = colIdx - 1
         if (nCol < 0) {
           nRow--
@@ -4715,8 +4713,6 @@ export class TableWidget {
               const line = oldLines[lineIdx]
               const r = this._cellRange(line, colIdx)
               if (r) {
-                let lineStart = tIdx2
-                for (let i = 0; i < lineIdx; i++) lineStart += oldLines[i].length + 1
                 const old = line.slice(r[0], r[1])
                 const lead = old.match(/^\s*/)[0], trail = old.match(/\s*$/)[0]
                 const insert = lead + cell.textContent.trim() + trail
@@ -5073,9 +5069,7 @@ export class TimerWidget {
 
     // ── Empty state: show editable 00:00 timer ────────────
     if (this.totalSec === 0) {
-      let editing = true
       let localSec = 0
-      let localPaused = true
 
       const row = document.createElement('div')
       row.className = 'cm-timer-row'
@@ -5824,6 +5818,72 @@ export function makeLinkCommands(cm, onPickRef) {
   }]))
 }
 
+// ─── /event — quick-create a calendar event from typed text (5.9) ───────────
+// Deliberately light parsing: "today"/"tomorrow", weekday names, and a
+// trailing time — not full natural-language parsing (that's the one thing
+// explicitly NOT wanted as a calendar-UI feature per the redesign plan; this
+// is the one place a little of it is wanted, for notebook quick-capture).
+// Whatever isn't recognized as a date/time chunk is left as the title.
+const EVENT_WEEKDAYS = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday']
+export function parseEventCommand(text) {
+  let rest = text.trim()
+  const now = new Date()
+  let date = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  let startTime = null
+
+  // Trailing time — "2pm", "2:30pm", "14:00" — checked first since it's
+  // always at the end regardless of which date form precedes it.
+  const timeMatch = rest.match(/\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*$/i)
+  if (timeMatch) {
+    let h = parseInt(timeMatch[1]), m = parseInt(timeMatch[2] || '0')
+    const ap = timeMatch[3]?.toLowerCase()
+    if (ap === 'pm' && h < 12) h += 12
+    if (ap === 'am' && h === 12) h = 0
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      startTime = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`
+      rest = rest.slice(0, timeMatch.index).trim()
+    }
+  }
+
+  // Date chunk — "today"/"tomorrow" or a weekday name, checked as a
+  // trailing token (most natural placement: "Dentist tomorrow").
+  const dateMatch = rest.match(/\s+(today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\s*$/i)
+  if (dateMatch) {
+    const word = dateMatch[1].toLowerCase()
+    if (word === 'tomorrow') date.setDate(date.getDate() + 1)
+    else if (word !== 'today') {
+      const target = EVENT_WEEKDAYS.indexOf(word)
+      const diff = (target - date.getDay() + 7) % 7 || 7 // next occurrence, not today itself
+      date.setDate(date.getDate() + diff)
+    }
+    rest = rest.slice(0, dateMatch.index).trim()
+  }
+
+  const dk = `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`
+  return { title: rest, date: dk, startTime }
+}
+
+// Same onPickRef-bridge pattern as makeLinkCommands — Enter notifies React
+// (via onEventRef) with the parsed result plus the line span to consume;
+// React owns opening the real EventModal and clearing/replacing the line.
+export function makeEventCommand(cm, onEventRef) {
+  const { Prec } = cm.state
+  return Prec.high(cm.view.keymap.of([{
+    key: 'Enter',
+    run: (view) => {
+      const { state } = view
+      const line = state.doc.lineAt(state.selection.main.head)
+      const txt = line.text.trim()
+      const m = txt.match(/^\/event(?:\s+(.*))?$/)
+      if (!m) return false
+      const onEvent = typeof onEventRef === 'function' ? onEventRef : onEventRef?.current
+      const parsed = parseEventCommand(m[1] || '')
+      onEvent?.({ ...parsed, lineFrom: line.from, lineTo: line.to })
+      return true
+    },
+  }]))
+}
+
 // ─── /color, /font, /spacing, /size — keymap only ────────────────────────────
 // Detection + coord lookup lives in the EditorView.updateListener (see below).
 // This function only provides the Prec.high keymap so Enter/Tab/↑↓ work.
@@ -6044,9 +6104,8 @@ export function makeInlineCmdCloseHandler(cm) {
     const openRe = /\{(color|font|spacing|size|align|columns|bold|italic|bi|strike|highlight|code|sup|sub)(?::[^}]+)?\}/g
     const closeRe = /\{\/\/\}/g
     let openCount = 0, closeCount = 0
-    let m
-    while ((m = openRe.exec(textBefore)) !== null) openCount++
-    while ((m = closeRe.exec(textBefore)) !== null) closeCount++
+    while (openRe.exec(textBefore) !== null) openCount++
+    while (closeRe.exec(textBefore) !== null) closeCount++
     if (openCount <= closeCount) return false // no unclosed span
     // Replace the first / and insert {//}
     view.dispatch({
@@ -6775,7 +6834,7 @@ export function makeLivePlugin(cm, RangeSetBuilder, notebooks, library, sketchbo
     // ── Superscript ^text^ and subscript ~text~ via regex ─────────────────
     try {
       const full = fullDoc
-      const reSup = /\^([^\^\n]+)\^/g
+      const reSup = /\^([^^\n]+)\^/g
       let sm
       while ((sm = reSup.exec(full)) !== null) {
         const sf = sm.index, st = sm.index + sm[0].length
@@ -8055,13 +8114,13 @@ export function ViewModeBtn({ viewMode, setViewMode }) {
           background:'color-mix(in srgb, var(--surfaceAlt) 78%, transparent)',
           backdropFilter:'blur(14px)', WebkitBackdropFilter:'blur(14px)',
           border:'none', borderRadius:10, overflow:'hidden',
-          minWidth:130, zIndex:9300, animation:'vm-drop .12s cubic-bezier(.4,0,.2,1)' }}>
+          minWidth:130, zIndex:'var(--z-popover)', animation:'vm-drop .12s cubic-bezier(.4,0,.2,1)' }}>
           {VIEW_MODE_CYCLE.map(m => (
             <button key={m} onMouseDown={e => { e.preventDefault(); setViewMode(m); setDropOpen(false) }}
               style={{ display:'flex', alignItems:'center', gap:10, padding:'9px 14px', border:'none', background:'none', width:'100%', cursor:'pointer', textAlign:'left', fontSize:13, fontFamily:'inherit', color: viewMode===m?'var(--accent)':'var(--text)', transition:'background .08s' }}>
               {MODE_META[m].icon}
               <span style={{ flex:1, fontWeight:500 }}>{MODE_META[m].label}</span>
-              {viewMode===m && <span style={{ fontSize:11, opacity:.7 }}>✓</span>}
+              {viewMode===m && <Check size={13} strokeWidth={2} style={{ opacity:.7 }} />}
             </button>
           ))}
         </div>

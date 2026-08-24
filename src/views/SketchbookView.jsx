@@ -547,12 +547,10 @@ export default function SketchbookView() {
   const [ExcalidrawCmp, setExcalidrawCmp] = useState(null)
   const [sketchState, setSketchState] = useState({ loaded: false, initialData: null })
   const [loadError,   setLoadError]   = useState(null)
-  const [saving,      setSaving]      = useState(false)
   // Shape count lives in the title-bar search bar
   useTitlebarMeta(sketchbook?.elementCount > 0
     ? { text: `${sketchbook.elementCount} ${sketchbook.elementCount === 1 ? 'shape' : 'shapes'}` }
     : null)
-  const [saveVisible, setSaveVisible] = useState(false)
   // PDF import state
   const [pdfImporting, setPdfImporting] = useState(false)
   const [pdfProgress,  setPdfProgress]  = useState('')
@@ -695,7 +693,6 @@ export default function SketchbookView() {
   // ── Save ─────────────────────────────────────────────────────────────────────
   const doSave = useCallback(async (elements, appState, files) => {
     if (!sketchbook) return
-    setSaving(true)
     // Merge with accumulated files ref so images are never lost.
     // Excalidraw only passes changed/new files in onChange.
     if (files) Object.assign(savedFilesRef.current, files)
@@ -729,7 +726,6 @@ export default function SketchbookView() {
     lastSavedSigRef.current = elements?.length
       ? elements.map(e => `${e.id}:${e.versionNonce ?? e.version ?? 0}`).join(',')
       : '[]'
-    setSaving(false)
     const el = document.getElementById(paneChrome?.saveIconId || 'nb-save-icon')
     if (el) {
       el.classList.remove('anim', 'vis', 'closing'); void el.offsetWidth
@@ -1008,7 +1004,7 @@ export default function SketchbookView() {
         .then(() => useAppStore.getState().persistSketchbooks?.())
         .catch(e => console.warn('[SketchbookView] flush-save on switch failed:', e))
     } catch (e) { console.warn('[SketchbookView] flush-save on switch failed:', e) }
-  }, [sketchbook]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sketchbook])
 
 
   // ── Empty state ──────────────────────────────────────────────────────────────

@@ -208,7 +208,6 @@ class PluginHost {
         if (id === 'gnos-plugin-api') return {} // types-only at runtime
         throw new Error(`[${manifest.id}] require("${id}") not supported. Bundle all deps.`)
       }
-      // eslint-disable-next-line no-new-func
       new Function('module', 'exports', 'require', `"use strict";\n${code}`)(mod, mod.exports, fakeRequire)
 
       // Resolve the plugin object — support default export or named exports

@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef, useContext, useMemo, useCallback, Suspense } from 'react'
-import { Canvas, useFrame, useThree, extend } from '@react-three/fiber'
+import { useState, useEffect, useRef, useContext, useCallback, Suspense } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, Billboard, Text } from '@react-three/drei'
 import { EffectComposer, Bloom } from '@react-three/postprocessing'
 import * as THREE from 'three'
@@ -340,7 +340,6 @@ function applyOrbits(nodes, cfg) {
 // ── Main component ──────────────────────────────────────────────────────────
 export default function GraphView3D() {
   const paneTabId      = useContext(PaneContext)
-  const setView         = useAppStore(s => s.setView)
   const notebooks       = useAppStore(s => s.notebooks)
   const library         = useAppStore(s => s.library)
   const sketchbooks     = useAppStore(s => s.sketchbooks)
@@ -373,7 +372,6 @@ export default function GraphView3D() {
   const [filterSearch, setFilterSearch]         = useState('')
   const [filterLinked, setFilterLinked]         = useState('all')
   const [allTags, setAllTags]                   = useState([])
-  const [tagFrequencies, setTagFrequencies]     = useState({})
 
   const allNodesRef = useRef([])
   const resetRef    = useRef(() => {})
@@ -524,12 +522,10 @@ export default function GraphView3D() {
       allNodesRef.current = [...nodesMap.values()]
 
       const tagSet = new Set()
-      const tagFreqMap = {}
       for (const node of nodesMap.values()) {
-        node.tags?.forEach(t => { tagSet.add(t); tagFreqMap[t] = (tagFreqMap[t] || 0) + 1 })
+        node.tags?.forEach(t => tagSet.add(t))
       }
       setAllTags([...tagSet].sort())
-      setTagFrequencies(tagFreqMap)
       setNodeCount(nodesMap.size)
       setEdgeCount(edges.length)
       setLoading(false)
@@ -759,14 +755,12 @@ export default function GraphView3D() {
 
 // ── Scene: owns the R3F render loop, camera controls, and pointer logic ──────
 function SceneContent({ simRef, settingsRef, onHoverChange, onFocus, onOpen, onDeselect, resetRef }) {
-  const { camera, gl, raycaster, pointer, scene } = useThree()
+  const { camera, gl, raycaster, pointer } = useThree()
   const controlsRef = useRef(null)
   const dragPlane   = useRef(new THREE.Plane())
   const dragPoint   = useRef(new THREE.Vector3())
   const meshRefs    = useRef(new Map())   // node id → mesh ref
   const groupRef    = useRef(null)
-  const clickInfo   = useRef(null)
-  const [themeTick, setThemeTick] = useState(0)
 
   // Frame the camera to fit whatever nodes currently exist — the force
   // simulation's settled spread varies with node/edge count, so a fixed
@@ -807,12 +801,17 @@ function SceneContent({ simRef, settingsRef, onHoverChange, onFocus, onOpen, onD
   const framedOnceRef = useRef(false)
   useEffect(() => { resetRef.current = frameToFit }, [frameToFit, resetRef])
 
-  // Poll theme changes cheaply (matches 2D view's per-frame lookup, but the
-  // palette only needs to flip on actual theme toggle)
-  useEffect(() => {
-    const id = setInterval(() => setThemeTick(t => t + 1), 500)
-    return () => clearInterval(id)
-  }, [])
+  // NOTE: no theme-color polling here (unlike the 2D GraphView, which reads
+  // getComputedStyle every frame inside its own already-running render
+  // loop — cheap, since that loop runs regardless). This view's node/edge
+  // colors are NOT currently re-derived from CSS theme variables at all
+  // (see NodeMesh/EdgesLayer — colors come from cfg/node data, not
+  // getComputedStyle), so a light/dark theme toggle doesn't repaint the 3D
+  // scene live yet. A `themeTick` state + 500ms setInterval used to live
+  // here to force a re-render on an assumed-future theme hookup that was
+  // never actually wired up — pure wasted re-renders with no effect,
+  // removed. Wiring live theme colors into the Three.js materials (mirroring
+  // 2D's ACTIVE_COLORS swap) is real follow-up work, not a one-line fix.
 
   // Node pointer interaction (drag-to-move / click-to-focus / hover)
   const onNodePointerDown = useCallback((e, node) => {
@@ -829,7 +828,7 @@ function SceneContent({ simRef, settingsRef, onHoverChange, onFocus, onOpen, onD
     node._dragStart = { x: node.x, y: node.y, z: node.z }
   }, [camera, simRef])
 
-  const onPointerMove = useCallback((e) => {
+  const onPointerMove = useCallback(() => {
     const sim = simRef.current
     if (sim.dragNode == null) return
     const node = sim.nodes.find(n => n.id === sim.dragNode)

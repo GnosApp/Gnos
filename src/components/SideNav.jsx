@@ -12,7 +12,7 @@ import { AddPopup } from '@/components/AddPopup'
 import { buildAddToCollectionSubmenu } from '@/lib/collectionSubmenu'
 import { CollectionFace } from '@/lib/collectionIcons'
 import { COLLECTION_ICONS } from '@/lib/collectionIconData'
-import { ArrowRight, Book, Check, ChevronLeft, ChevronRight, Download, Ellipsis, Folder, House, ImagePlus, Layers, Library, Link, NotebookText, PanelLeft, PanelLeftClose, Palette, Plus, RefreshCw, Search, Settings, SquarePen, StickyNote, Type, Upload, User, Volume2, X } from 'lucide-react'
+import { ArrowRight, Book, Check, ChevronLeft, ChevronRight, Download, Ellipsis, Folder, House, ImagePlus, Layers, Library, Link, Music, NotebookText, PanelLeft, PanelLeftClose, Palette, Plus, RefreshCw, Search, Settings, SquarePen, StickyNote, Type, Upload, User, Volume2, X } from 'lucide-react'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Icons
@@ -141,9 +141,9 @@ function MiniCover({ item }) {
         : <div style={{
             position: 'absolute', inset: 0, display: 'flex',
             alignItems: 'center', justifyContent: 'center',
-            fontSize: 8, fontWeight: 700, color: 'rgba(255,255,255,0.45)',
+            color: 'rgba(255,255,255,0.45)',
           }}>
-            {isAudio ? '♪' : ''}
+            {isAudio && <Music size={9} strokeWidth={2} />}
           </div>
       }
     </div>
@@ -1397,8 +1397,8 @@ function CollectionEditModal({ col, onClose, onSave }) {
               width:26,height:26,borderRadius:6,background:'var(--surfaceAlt)',
               border: !icon ? '2px solid var(--accent)' : '1px solid var(--border)',
               cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',
-              fontSize:12,color:'var(--textDim)',
-            }}>✕</button>
+              color:'var(--textDim)',
+            }}><X size={14} strokeWidth={1.4} /></button>
             {COLLECTION_ICONS.map(opt => (
               // Picking an icon also clears any legacy emoji this collection
               // still has (the emoji picker is gone — "isn't necessary" —
@@ -1419,8 +1419,8 @@ function CollectionEditModal({ col, onClose, onSave }) {
             <button onClick={() => setColor('')} title="No color" style={{
               width:24,height:24,borderRadius:5,background:'var(--surfaceAlt)',
               border: !color ? '2px solid var(--accent)' : '1px solid var(--border)',
-              cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,
-            }}>✕</button>
+              cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',color:'var(--textDim)',
+            }}><X size={13} strokeWidth={1.4} /></button>
             {COLLECTION_COLORS_ALL.map(c => (
               <button key={c} onClick={() => setColor(c)} style={{
                 width:24,height:24,borderRadius:5,background:c,
@@ -1460,6 +1460,7 @@ export default function SideNav({ isSplitPane = false }) {
   }, [isSplitPane, paneTabId, setTabSideNavOpen, globalCloseSideNav])
   const switchTab           = useAppStore(s => s.switchTab)
   const closeTab            = useAppStore(s => s.closeTab)
+  const reorderTabs         = useAppStore(s => s.reorderTabs)
   const view                = useAppStore(s => s.view)
   const setView             = useAppStore(s => s.setView)
   const setActiveLibTab     = useAppStore(s => s.setActiveLibTab)
@@ -1508,6 +1509,96 @@ export default function SideNav({ isSplitPane = false }) {
   const [editSideColName, setEditSideColName] = useState('')
   const [editColModal, setEditColModal] = useState(null) // { id, name, color, emoji }
   const [editSideItem, setEditSideItem] = useState(null) // item being edited inline
+
+  // Sidebar Tabs list — drag to reorder, or drop on another tab's MIDDLE
+  // band to split with it (top/bottom bands still reorder). Pointer-based,
+  // NOT native HTML5 drag — this file already has a documented reason for
+  // that on NavDropdown above ("Pointer-based drag for sidebar items (HTML5
+  // drag API unreliable in Tauri/WebKit)"), and this feature originally
+  // shipped on native draggable/dragstart/dragover/drop, which turned out
+  // to genuinely never fire at all in this app's Tauri window (confirmed:
+  // a document-level capture-phase dragstart AND mousedown listener both
+  // logged nothing during an actual drag attempt) — same root cause,
+  // ported onto the same fix. 3-band split instead of NavDropdown's plain
+  // reorder: a 1D list has no left/right to split on, and the top/bottom
+  // edges are needed for reorder-before/reorder-after, so the split zone is
+  // the row's vertical middle third instead.
+  const [tabDragId, setTabDragId] = useState(null)
+  const [tabDragOverIdx, setTabDragOverIdx] = useState(null)
+  const [tabDragBand, setTabDragBand] = useState(null) // 'before' | 'split' | 'after' | null
+  const tabDragRef = useRef(null) // { idx, id, startX, startY, dragging }
+
+  useEffect(() => {
+    function getTabRow(x, y) {
+      const draggingEl = document.querySelector('[data-tab-dragging="true"]')
+      if (draggingEl) draggingEl.style.pointerEvents = 'none'
+      const el = document.elementFromPoint(x, y)
+      if (draggingEl) draggingEl.style.pointerEvents = ''
+      return el?.closest('[data-tab-item]')
+    }
+    function bandFor(row, y) {
+      const r = row.getBoundingClientRect()
+      const f = (y - r.top) / r.height
+      const EDGE = 0.3
+      return f < EDGE ? 'before' : f > 1 - EDGE ? 'after' : 'split'
+    }
+    function onMove(e) {
+      const d = tabDragRef.current
+      if (!d) return
+      if (!d.dragging) {
+        if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 5) {
+          d.dragging = true
+          setTabDragId(d.id)
+        }
+        return
+      }
+      const row = getTabRow(e.clientX, e.clientY)
+      if (row && row.dataset.tabItem !== d.id) {
+        setTabDragOverIdx(parseInt(row.dataset.tabIdx, 10))
+        setTabDragBand(bandFor(row, e.clientY))
+      } else {
+        setTabDragOverIdx(null)
+        setTabDragBand(null)
+      }
+      // Broadcast live cursor position so the content area (App.jsx, a
+      // different component tree — see its gnos:tab-drag-move listener)
+      // can show its own drop-band overlay when this drag crosses out of
+      // the sidebar and over the content. Harmless no-op while the cursor
+      // is still over a sidebar row; App.jsx's handler bounds-checks against
+      // its own content rect regardless of where this fires from.
+      window.dispatchEvent(new CustomEvent('gnos:tab-drag-move', { detail: { x: e.clientX, y: e.clientY, tabId: d.id } }))
+    }
+    function onUp(e) {
+      const d = tabDragRef.current
+      tabDragRef.current = null
+      if (!d || !d.dragging) { setTabDragId(null); setTabDragOverIdx(null); setTabDragBand(null); return }
+      const row = getTabRow(e.clientX, e.clientY)
+      if (row && row.dataset.tabItem !== d.id) {
+        const band = bandFor(row, e.clientY)
+        const targetId = row.dataset.tabItem
+        const targetIdx = parseInt(row.dataset.tabIdx, 10)
+        if (band === 'split') {
+          window.dispatchEvent(new CustomEvent('gnos:split-with', { detail: { order: [d.id, targetId], dir: 'horizontal' } }))
+        } else {
+          const toIdx = band === 'after' ? targetIdx + 1 : targetIdx
+          reorderTabs(d.idx, d.idx < toIdx ? toIdx - 1 : toIdx)
+        }
+      } else {
+        // Not dropped on a sidebar row — let the content area (App.jsx)
+        // decide whether this landed on it instead (its own bounds check).
+        window.dispatchEvent(new CustomEvent('gnos:tab-drag-end', { detail: { x: e.clientX, y: e.clientY, tabId: d.id } }))
+      }
+      setTabDragId(null)
+      setTabDragOverIdx(null)
+      setTabDragBand(null)
+    }
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+    return () => {
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+  }, [reorderTabs])
 
   const fileInputRef  = useRef(null)
   const audioInputRef = useRef(null)
@@ -1894,6 +1985,7 @@ export default function SideNav({ isSplitPane = false }) {
 
         /* ── Tab items — Zen-style rounded rows ──────────────────────────── */
         .sidenav-tab-item {
+          position: relative;
           display: flex; align-items: center; gap: 9px;
           padding: 6px 8px 6px 10px; margin-bottom: 1px;
           border: none; background: none; width: 100%; border-radius: 7px;
@@ -1920,6 +2012,23 @@ export default function SideNav({ isSplitPane = false }) {
         }
         .sidenav-tab-item:hover .sidenav-tab-close { opacity: 0.7; }
         .sidenav-tab-close:hover { background: var(--hover); opacity: 1 !important; color: var(--text); }
+        /* Drag-to-reorder / drag-to-split states — dim the row being dragged,
+           and on the row it's hovering: a straight accent line at the top/
+           bottom edge previews a reorder insertion point, a full accent
+           ring on the row previews "drop here to split with this tab"
+           (middle band). The reorder line is a ::before/::after pseudo-
+           element rather than an inset box-shadow — an inset shadow follows
+           the row's own border-radius and reads as curved at both ends;
+           this sits outside that curve, flush and perfectly straight. */
+        .sidenav-tab-item.dragging { opacity: 0.35; }
+        .sidenav-tab-item.drag-before::before,
+        .sidenav-tab-item.drag-after::after {
+          content: ''; position: absolute; left: 8px; right: 8px; height: 2px;
+          background: var(--accent); border-radius: 1px; pointer-events: none;
+        }
+        .sidenav-tab-item.drag-before::before { top: -1px; }
+        .sidenav-tab-item.drag-after::after { bottom: -1px; }
+        .sidenav-tab-item.drag-split { box-shadow: 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
         .sidenav-tab-new {
           display: flex; align-items: center; gap: 8px;
           padding: 6px 8px 6px 12px; margin-top: 2px; width: 100%; border-radius: 7px;
@@ -2426,6 +2535,8 @@ export default function SideNav({ isSplitPane = false }) {
                       onClick={() => { const s = useAppStore.getState(); s.setActiveNotebook(ref); s.navigate({ view: 'notebook', activeNotebook: ref }); closeSideNav() }}
                       onContextMenu={e => {
                         e.preventDefault(); e.stopPropagation()
+                        const ICON_EDIT_ITEM = '<path d="M11.5 1.5l3 3L5 14H2v-3l9.5-9.5z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>'
+                        const ICON_TRASH = '<polyline points="3,6 5,6 13,6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M11 6V4H5v2M14 6l-.867 9.143A1.5 1.5 0 0 1 11.64 16.5H4.36A1.5 1.5 0 0 1 2.867 15.143L2 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>'
                         setSideNavMenu({ x: e.clientX, y: e.clientY, items: [
                           { label: ref.pinned ? 'Unpin' : 'Pin', icon: ICON_EDIT_ITEM, action: () => { const s = useAppStore.getState(); s.toggleExternalPin(ref.id); s.persistExternalRefs() } },
                           { label: 'Remove', icon: ICON_TRASH, danger: true, action: () => { const s = useAppStore.getState(); s.removeExternalRef(ref.id); s.persistExternalRefs() } },
@@ -2448,10 +2559,30 @@ export default function SideNav({ isSplitPane = false }) {
         {showTabs && (
           <div className="sidenav-tabs-docked">
             <div className="sidenav-section-label" style={{paddingLeft:16,paddingTop:4}}>Tabs</div>
-            {tabs.map(tab => (
-              <button key={tab.id}
-                className={`sidenav-tab-item${tab.id === activeTabId ? ' active' : ''}`}
+            {tabs.map((tab, i) => (
+              <div key={tab.id}
+                role="button" tabIndex={0}
+                data-tab-item={tab.id} data-tab-idx={i}
+                data-tab-dragging={tabDragId === tab.id ? 'true' : undefined}
+                className={`sidenav-tab-item${tab.id === activeTabId ? ' active' : ''}${tabDragId === tab.id ? ' dragging' : ''}${tabDragOverIdx === i && tabDragBand ? ` drag-${tabDragBand}` : ''}`}
                 onClick={() => handleTabSwitch(tab.id)}
+                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleTabSwitch(tab.id) } }}
+                // Pointer-based drag, not native HTML5 draggable — see the
+                // tabDragRef effect above for why (native drag confirmed
+                // dead in this app's Tauri window, same as NavDropdown's
+                // pre-existing "HTML5 drag API unreliable in Tauri/WebKit"
+                // note elsewhere in this file).
+                onMouseDown={e => {
+                  if (e.button !== 0) return
+                  // Don't start a drag when the mousedown lands on the close
+                  // button — it's a child of this row, so its mousedown
+                  // bubbles up here too; without this guard, clicking close
+                  // would also arm a drag and the preventDefault below could
+                  // interfere with the close button's own click.
+                  if (e.target.closest('.sidenav-tab-close')) return
+                  e.preventDefault()
+                  tabDragRef.current = { idx: i, id: tab.id, startX: e.clientX, startY: e.clientY, dragging: false }
+                }}
               >
                 <div className="sidenav-tab-indicator" />
                 <span className="sidenav-tab-name">{getTabLabel(tab, { notebooks, flashcardDecks, sketchbooks, library })}</span>
@@ -2460,7 +2591,7 @@ export default function SideNav({ isSplitPane = false }) {
                     <X size={8} strokeWidth={1.5} />
                   </div>
                 )}
-              </button>
+              </div>
             ))}
             <button className="sidenav-tab-new" onClick={() => openNewTab({ view: 'library', activeLibTab: 'library' })}>
               <Plus size={11} strokeWidth={1.5} />
@@ -2518,6 +2649,7 @@ export default function SideNav({ isSplitPane = false }) {
                   if (s.activeCollectionId) { s.addToCollection(s.activeCollectionId, sb.id); s.persistCollections() }
                   s.setActiveSketchbook?.(sb)
                   setView('sketchbook'); closeSideNav()
+                  useAppStore.setState({ pendingRename: { type: 'sketchbook', item: sb } })
                 }}
                 onNewFlashcardDeck={() => {
                   const s = useAppStore.getState()
@@ -2527,6 +2659,7 @@ export default function SideNav({ isSplitPane = false }) {
                   if (s.activeCollectionId) { s.addToCollection(s.activeCollectionId, deck.id); s.persistCollections() }
                   s.setActiveFlashcardDeck?.(deck)
                   setView('flashcard'); closeSideNav()
+                  useAppStore.setState({ pendingRename: { type: 'flashcard', item: deck } })
                 }}
                 onNewCollection={() => {
                   const s = useAppStore.getState()

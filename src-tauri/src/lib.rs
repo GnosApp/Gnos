@@ -6,6 +6,8 @@ use tauri::Manager;
 use tauri_plugin_updater::UpdaterExt;
 
 mod eventkit;
+#[cfg(target_os = "macos")]
+mod dockmenu;
 
 fn set_app_icon(window: &tauri::WebviewWindow, theme: tauri::Theme) {
     let icon_bytes: &[u8] = match theme {
@@ -411,6 +413,52 @@ async fn quick_note_set_size(app: tauri::AppHandle, width: f64, height: f64, sho
             let _ = win.set_focus();
         }
     }
+    Ok(())
+}
+
+/// A second, fully-independent main-app window — NOT a second OS process
+/// (the single-instance plugin above rules that out on purpose: it's what
+/// forwards a Finder file-open into the already-running instance instead of
+/// spawning a duplicate). This is a second `WebviewWindow` in the SAME
+/// process, running the SAME `index.html`/`App.jsx` bundle the primary
+/// window does (main.jsx falls through to the default `App.jsx` branch for
+/// any window label it doesn't specifically recognize — see main.jsx).
+///
+/// It has its own in-memory Zustand store, hydrated from disk at ITS OWN
+/// boot time, with no live sync to the first window's store — two editors
+/// open on the same on-disk archive is a real last-write-wins race if both
+/// are touched at once. `refreshFromDisk` (useAppStore.js) mitigates this on
+/// window focus — re-reads disk and overwrites the just-focused window's
+/// stale copy — but that only narrows the race, it doesn't close it. This
+/// is a known, accepted tradeoff (see PLAN_A38.md dock-menu follow-up), not
+/// an oversight.
+///
+/// Labels are generated (`main-2`, `main-3`, …) since Tauri requires a
+/// unique label per window and the primary window already owns "main".
+/// Config mirrors the primary window's tauri.conf.json entry (size/overlay
+/// titlebar/traffic-light position) — kept in sync by hand since Tauri has
+/// no way to clone another window's config at runtime.
+static NEXT_MAIN_WINDOW_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(2);
+
+#[tauri::command]
+async fn open_new_main_window(app: tauri::AppHandle) -> Result<(), String> {
+    let n = NEXT_MAIN_WINDOW_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let label = format!("main-{n}");
+    let builder = tauri::WebviewWindowBuilder::new(
+        &app,
+        &label,
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title(" ")
+    .inner_size(1200.0, 800.0)
+    .min_inner_size(760.0, 520.0)
+    .resizable(true);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .traffic_light_position(tauri::LogicalPosition::new(16.0, 22.0));
+    let win = builder.build().map_err(|e| e.to_string())?;
+    let _ = win.set_focus();
     Ok(())
 }
 
@@ -992,6 +1040,8 @@ pub fn run() {
         .build()?;
 
       let window_menu = SubmenuBuilder::new(handle, "Window")
+        .item(&tauri::menu::MenuItem::with_id(handle, "new_window", "New Window", true, Some("CmdOrCtrl+Shift+N"))?)
+        .item(&PredefinedMenuItem::separator(handle)?)
         .item(&PredefinedMenuItem::minimize(handle, Some("Minimize"))?)
         .item(&PredefinedMenuItem::maximize(handle, Some("Zoom"))?)
         .item(&tauri::menu::MenuItem::with_id(handle, "fullscreen", "Enter Full Screen", true, Some("Ctrl+Command+F"))?)
@@ -1035,6 +1085,11 @@ pub fn run() {
         }
       });
 
+      // Dock right-click → "New Window" (see dockmenu.rs for why this needs
+      // raw AppKit method-patching rather than a Tauri config option).
+      #[cfg(target_os = "macos")]
+      dockmenu::install(app.handle());
+
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
@@ -1056,6 +1111,7 @@ pub fn run() {
       move_to_trash,
       hide_path,
       quick_note_set_size,
+      open_new_main_window,
       open_settings_window,
       open_profile_window,
       prewarm_profile_window,
@@ -1076,6 +1132,13 @@ pub fn run() {
           let is_fs = win.is_fullscreen().unwrap_or(false);
           let _ = win.set_fullscreen(!is_fs);
         }
+        return;
+      }
+      if id == "new_window" {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+          let _ = open_new_main_window(app).await;
+        });
         return;
       }
       app.emit("menu", id).unwrap();

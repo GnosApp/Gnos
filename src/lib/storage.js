@@ -1758,7 +1758,7 @@ export async function loadNotebookContent(id) {
   }
   // Flat note (central index) — read the single .md directly.
   try {
-    const notebooksDir = await getNotebooksDir()
+    await getNotebooksDir()
     const idx = await loadNotebooksIndex()
     if (idx[id]?.file) {
       const p = await _resolveIndexPath(idx[id].file)
@@ -1798,8 +1798,10 @@ export async function loadNotebookContent(id) {
 /** Preserve an external/offline edit that would otherwise be overwritten:
  *  write the disk version into a brand-new notebook folder ("<title> (offline
  *  edit <date>)") with its own id, so nothing is lost. Fires
- *  `gnos:notebook-conflict` so the UI can toast + refresh the list. */
-// eslint-disable-next-line no-unused-vars -- retained but DISABLED by user request (was duplicating notes); see A71
+ *  `gnos:notebook-conflict` so the UI can toast + refresh the list.
+ *  Retained but DISABLED by user request (was duplicating notes); see A71.
+ *  Leading underscore keeps it exempt from no-unused-vars (varsIgnorePattern
+ *  in eslint.config.js) since nothing currently calls it. */
 async function _forkExternalConflict(notebooksDir, meta, diskText, diskMtime) {
   try {
     const stamp = new Date(diskMtime || Date.now())
@@ -2028,7 +2030,7 @@ export async function saveNotebookImage(notebookId, filename, data) {
       await writeTextFile(mdPath, body)
       let syncedAt = 0
       try { syncedAt = _mtimeMs(await stat(mdPath)) } catch { /* non-fatal */ }
-      const { file, ...metaRest } = entry
+      const { file: _file, ...metaRest } = entry
       await writeTextFile(await join(dir, 'meta.json'), JSON.stringify({ ...metaRest, contentSyncedAt: syncedAt }, null, 2))
       const imagesDir = await join(dir, 'images')
       await mkdir(imagesDir, { recursive: true })
@@ -3976,6 +3978,18 @@ export async function loadCalendarEvents() {
 
 export async function saveCalendarEvents(events) {
   return setJSON('calendar_events', events)
+}
+
+// ── Calendars (5.4 — multi-calendar support) ────────────────────────────────
+// { id, name, color, visible }[]. A 'default' entry is synthesized on first
+// load if missing so pre-existing events (calendarId: null/'default') always
+// resolve to a real, visible calendar instead of disappearing.
+export async function loadCalendars() {
+  return getJSON('calendars', [])
+}
+
+export async function saveCalendars(calendars) {
+  return setJSON('calendars', calendars)
 }
 
 // ── Kanban boards ─────────────────────────────────────────────────────────────

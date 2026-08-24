@@ -24,9 +24,24 @@ const root = createRoot(document.getElementById('root'))
 // quicknote/settings/profile windows paid to parse all of it before first
 // paint — the reason the profile window felt slow to open. Branching on the
 // window label BEFORE importing keeps those windows off App's chunk entirely.
+// Dev-only Stage-2 proof rigs (PLAN_CONCURRENCY.md §6 step 6) — not linked
+// from any UI, opted into via a URL param. Routed here rather than as an
+// early-return inside App()'s render body: window.location.search is fixed
+// for the life of a mounted root in this SPA (no client-side routing ever
+// changes it), so the two outcomes never actually disagree on hook count in
+// practice — but branching here instead sidesteps the question entirely.
+// Remove once step 6 is retired.
+const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
+const yjsProof = params?.get('yjsProof') === '1'
+const yjsRelay = params?.get('yjsRelay') === '1'
+
 async function mount() {
   let Root
-  if (windowLabel === 'quicknote') {
+  if (yjsProof) {
+    ({ default: Root } = await import('@/dev/YjsProofHarness'))
+  } else if (yjsRelay) {
+    ({ default: Root } = await import('@/dev/YjsRelayHarness'))
+  } else if (windowLabel === 'quicknote') {
     ({ default: Root } = await import('@/views/QuickNoteView'))
   } else if (windowLabel === 'settings') {
     ({ default: Root } = await import('@/views/SettingsWindowView'))

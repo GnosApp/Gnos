@@ -187,9 +187,10 @@ export function useCanonicalDoc(isHost, netDoc, seedText = '') {
     canonicalDoc.on('update', mirror)
     mirror() // push the seed out immediately, don't wait for a second edit
     return () => canonicalDoc.off('update', mirror)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- seedText only
-    // matters at first-ever seed; re-running this on every seedText render
-    // would re-seed a doc guests have already started editing.
+    // seedText is deliberately left out of the deps below — it only matters
+    // at first-ever seed; re-running this on every seedText render would
+    // re-seed a doc guests have already started editing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isHost, netDoc, canonicalDoc, canonicalText])
 
   return { canonicalDoc, canonicalText }

@@ -5,10 +5,17 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
-  // Node.js config files
+  globalIgnores([
+    'dist', 'dist-collab', 'dist-ssr',
+    'public/pdfjs',
+    '.claude/worktrees',
+    'packages', 'registry', 'plugin-template',
+    'src-tauri/target',
+    '.wrangler',
+  ]),
+  // Node.js config files + build/vendoring scripts (run under `node`, not the browser)
   {
-    files: ['vite.config.js', 'eslint.config.js'],
+    files: ['vite.config.js', 'eslint.config.js', 'scripts/**/*.js', 'scripts/**/*.mjs'],
     languageOptions: {
       globals: { ...globals.node },
     },
