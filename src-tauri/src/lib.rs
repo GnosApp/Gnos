@@ -1148,9 +1148,14 @@ pub fn run() {
     .run(|app_handle, event| {
       // Cold launch with a file already attached (double-click in Finder
       // when Gnos isn't running) surfaces here rather than through argv —
-      // macOS in particular delivers it as an Opened event, not a CLI arg.
-      // The already-running case is handled by the single-instance plugin
-      // above instead; this arm only fires once, at startup.
+      // macOS delivers it as an Opened event, not a CLI arg. The
+      // already-running case is handled by the single-instance plugin above
+      // instead; this arm only fires once, at startup. RunEvent::Opened only
+      // exists on macOS/iOS in Tauri's own enum (gated `#[cfg(any(target_os
+      // = "macos", target_os = "ios"))]`) — this was silently never
+      // compiling on Linux/Windows CI until a build there actually ran far
+      // enough to hit it (see HANDOFF_A38.md session 12).
+      #[cfg(target_os = "macos")]
       if let tauri::RunEvent::Opened { urls } = event {
         for url in urls {
           if let Ok(path) = url.to_file_path() {
@@ -1158,5 +1163,7 @@ pub fn run() {
           }
         }
       }
+      #[cfg(not(target_os = "macos"))]
+      { let _ = (app_handle, event); }
     });
 }
