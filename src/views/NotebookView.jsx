@@ -2692,13 +2692,13 @@ export default function NotebookView() {
        fixed geometry. The notebook's own font-size/line-height cascade into the
        SVG afterwards and the text no longer fits — labels render clipped. Pin
        the typography mermaid assumed, and let labels overflow rather than crop. */
-    .nb-mermaid svg { font-size:16px; line-height:normal; }
+    .nb-mermaid svg { font-size:15px; line-height:normal; }
     .nb-mermaid svg text,
     .nb-mermaid svg .nodeLabel,
     .nb-mermaid svg foreignObject div,
     .nb-mermaid svg foreignObject span {
-      font-family:'trebuchet ms', verdana, arial, sans-serif !important;
-      font-size:16px !important;
+      font-family:'Stack Sans Text', 'Satoshi', system-ui, -apple-system, sans-serif !important;
+      font-size:15px !important;
       line-height:normal !important;
       letter-spacing:normal !important;
       text-indent:0 !important;

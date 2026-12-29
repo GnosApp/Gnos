@@ -4,7 +4,7 @@ import { PaneContext } from '@/lib/PaneContext'
 import useAppStore from '@/store/useAppStore'
 import { generateCoverColor, makeId } from '@/lib/utils'
 import { useIsMobile } from '@/lib/useIsMobile'
-import { resetBaseDir, loadLibrary, loadNotebooksMeta, loadSketchbooksMeta, getJSON } from '@/lib/storage'
+import { resetBaseDir } from '@/lib/storage'
 import { Toggle, Slider } from '@/components/Controls'
 import { IconQuill } from '@/components/icons'
 import { ContextMenu } from '@/components/ContextMenu'
@@ -650,55 +650,43 @@ export function UniversalSettingsModal({ onClose }) {
   const quickNoteDir       = useAppStore(s => s.quickNoteDir)
   const quickNoteFanEnabled = useAppStore(s => s.quickNoteFanEnabled)
   const setArchivePath     = useAppStore(s => s.setArchivePath)
-  const setLibraryStore    = useAppStore(s => s.setLibrary)
-  const setNotebooksStore  = useAppStore(s => s.setNotebooks)
-  const setSketchbooksStore= useAppStore(s => s.setSketchbooks)
-  const setFlashcardDecksStore = useAppStore(s => s.setFlashcardDecks)
-  const setCollectionsStore= useAppStore(s => s.setCollections)
   const [switchingArchive, setSwitchingArchive] = useState(false)
 
+  /** Point the app at a different archive folder and rebuild every collection
+   *  from it. This used to hand-roll its own partial reload (library +
+   *  notebooks + sketchbooks + decks + collections), which meant the new
+   *  archive came up missing everything that reload didn't know about —
+   *  calendars, external refs, the folder→collection sync, and all the
+   *  on-disk migrations. Booting through init() instead means switching
+   *  archives lands in exactly the state launching against that folder
+   *  would have, with one code path to keep correct rather than two.
+   *
+   *  The `sel` argument to init() is the override that stops the new
+   *  archive's own prefs file from switching us straight back — see init()'s
+   *  doc comment in useAppStore.js. */
   async function handleSwitchArchive() {
     try {
       const { open } = await import('@tauri-apps/plugin-dialog')
-      const { exists, mkdir, readDir, readTextFile } = await import('@tauri-apps/plugin-fs')
+      const { exists, mkdir } = await import('@tauri-apps/plugin-fs')
       const { join } = await import('@tauri-apps/api/path')
       const sel = await open({ directory: true, multiple: false, title: 'Select Archive Folder' })
       if (!sel) return
       setSwitchingArchive(true)
       setArchivePath(sel)
       resetBaseDir()
-      // Ensure expected subdirs exist
+      // Ensure expected subdirs exist before init() scans for them.
       for (const sub of ['books', 'notebooks', 'sketches', 'audio']) {
         const subPath = await join(sel, sub)
         if (!(await exists(subPath))) await mkdir(subPath, { recursive: true })
       }
-      // Scan + load all data from new archive
-      let lib = await loadLibrary()
-      const indexedIds = new Set(lib.map(b => b.id))
-      const booksDir = await join(sel, 'books')
-      if (await exists(booksDir)) {
-        const entries = await readDir(booksDir)
-        for (const entry of entries) {
-          if (!entry.name) continue
-          try {
-            const metaPath = await join(booksDir, entry.name, 'meta.json')
-            if (await exists(metaPath)) {
-              const meta = JSON.parse(await readTextFile(metaPath))
-              if (meta.id && !indexedIds.has(meta.id)) { lib = [...lib, meta]; indexedIds.add(meta.id) }
-            }
-          } catch { /* skip */ }
-        }
-      }
-      const notebooks    = await loadNotebooksMeta()
-      const sketchbooks  = await loadSketchbooksMeta()
-      const flashcardDecks = await getJSON('flashcard_decks', [])
-      const collections  = await getJSON('collections_meta', [])
-      setLibraryStore(lib)
-      setNotebooksStore(notebooks)
-      setSketchbooksStore(sketchbooks)
-      setFlashcardDecksStore(flashcardDecks)
-      setCollectionsStore(collections)
+      await useAppStore.getState().init(sel)
       await persistPreferences()
+      // Other windows are showing the old archive's contents — tell them to
+      // re-init too, so all windows agree on which archive is open.
+      try {
+        const { emit } = await import('@tauri-apps/api/event')
+        await emit('gnos:prefs-updated')
+      } catch { /* not in tauri — single window, nothing to notify */ }
     } catch (e) {
       console.error('Switch archive failed:', e)
     } finally {

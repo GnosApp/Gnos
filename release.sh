@@ -34,3 +34,17 @@ git push origin "v$VERSION"
 
 echo ""
 echo "✓ Released v$VERSION — check GitHub Actions for build progress"
+
+# Bump the Homebrew tap (GnosApp/homebrew-gnos) to match. This blocks until
+# the macOS release asset actually exists (see the script's own polling
+# loop — up to 5 min), so it can take a while if the CI build is slow.
+# It cannot push to homebrew-gnos itself (no write access from this
+# machine as of 2026-08) — it clones fresh, bumps version/sha256, commits
+# locally, and prints the push command for you to run.
+echo ""
+echo "Updating Homebrew cask..."
+# Not fatal to the release itself (the app is already tagged/pushed at
+# this point) if this fails or times out — just report and move on rather
+# than let `set -e` make a slow/broken cask update look like the release
+# failed.
+./scripts/update-homebrew-cask.sh "$VERSION" || echo "⚠ Cask update failed/timed out — run it manually later: ./scripts/update-homebrew-cask.sh $VERSION"

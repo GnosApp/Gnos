@@ -2456,6 +2456,17 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = async (e) => {
       const win = tauriWinRef.current
+      // Cmd+R — Reload the library from disk. Matches the browser/Finder
+      // muscle memory for "refresh", and is the manual escape hatch for the
+      // no-live-sync-between-windows tradeoff (see refreshFromDisk's doc
+      // comment): picks up anything another window, another device's sync,
+      // or an external editor changed. Cmd+Shift+R falls through to the
+      // webview's own hard reload, which stays useful for dev.
+      if (e.metaKey && !e.shiftKey && !e.ctrlKey && !e.altKey && e.key === 'r') {
+        e.preventDefault()
+        useAppStore.getState().reloadLibrary()
+        return
+      }
       // Cmd+\ — Toggle sidebar
       if (e.metaKey && e.key === '\\') {
         e.preventDefault()
@@ -2767,6 +2778,7 @@ export default function App() {
       if (id === 'open_profile') {
         import('@tauri-apps/api/core').then(({ invoke }) => invoke('open_profile_window')).catch(err => console.warn('[App] profile window failed:', err))
       }
+      if (id === 'reload_library')     store.reloadLibrary()
       if (id === 'manage_collections') { store.setView('library'); store.setActiveLibTab('collections') }
       if (id === 'customize_toolbar')  setCustomizeOpen(true)
       if (id.startsWith('filter_')) {
@@ -2795,7 +2807,11 @@ export default function App() {
         const prevArchive = useAppStore.getState().archivePath
         if (prefs.archivePath && prefs.archivePath !== prevArchive) {
           resetBaseDir()
-          await useAppStore.getState().init()
+          // Pass the new path as init()'s override. Without it, init() reads
+          // prefs back OUT of the newly-selected archive — whose own
+          // archivePath field names wherever that folder used to live (or is
+          // missing entirely on a fresh archive) — and switches straight back.
+          await useAppStore.getState().init(prefs.archivePath)
         } else {
           useAppStore.setState(prefs)
           const { applyTheme } = await import('@/lib/themes')

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { loadLibrary, saveLibrary, patchReadingProgress, loadNotebooksMeta, saveNotebooksMeta, loadPreferences, savePreferences, loadSketchbooksMeta, saveSketchbooksMeta, migrateBooksToFlat, migrateNotebooksToFolders, migrateSketchbooksToFolders, migrateSketchbooksToFlat, migrateAudiobooksToFlat, saveArchivePointer, loadArchivePointer, cleanupTrash, cleanupLegacyNotebookFiles, migrateNotebooksToFlat, migrateNotebookFoldersToIndex, migrateRootFilesToInternal, migrateTypeMetaCachesToInternal, migrateCachesToLocal, migrateCollectionMembershipToFolders, syncFolderCollections, getJSON, setJSON, loadCalendarEvents, saveCalendarEvents, loadCalendars, saveCalendars } from '@/lib/storage'
+import { loadLibrary, saveLibrary, patchReadingProgress, loadNotebooksMeta, saveNotebooksMeta, loadPreferences, savePreferences, loadSketchbooksMeta, saveSketchbooksMeta, migrateBooksToFlat, migrateNotebooksToFolders, migrateSketchbooksToFolders, migrateSketchbooksToFlat, migrateAudiobooksToFlat, saveArchivePointer, loadArchivePointer, resetBaseDir, cleanupTrash, cleanupLegacyNotebookFiles, migrateNotebooksToFlat, migrateNotebookFoldersToIndex, migrateRootFilesToInternal, migrateTypeMetaCachesToInternal, migrateCachesToLocal, migrateCollectionMembershipToFolders, syncFolderCollections, getJSON, setJSON, loadCalendarEvents, saveCalendarEvents, loadCalendars, saveCalendars } from '@/lib/storage'
 import { applyTheme, BUILT_IN_THEMES } from '@/lib/themes'
 import { makeId } from '@/lib/utils'
 
@@ -732,15 +732,28 @@ const useAppStore = create((set, get) => ({
 
   // ── Async actions ─────────────────────────────────────────────────────────────
 
-  async init() {
+  /** @param {string} [archiveOverride] Archive to boot against, instead of
+   *  whatever the pointer file / prefs say. Passed by the archive switchers
+   *  (SideNav, and the settings window via App.jsx's prefs-updated listener),
+   *  which re-run init() to rebuild every collection against the newly-chosen
+   *  folder. Needed because preferences live INSIDE the archive: reading them
+   *  from the new archive yields THAT folder's `archivePath` field, which is
+   *  stale (it names wherever the folder used to live) or empty (a fresh
+   *  archive) — so without the override, init() would happily switch itself
+   *  straight back and the user's choice would appear not to take. The
+   *  override wins over both the pointer and prefs, and is written to the
+   *  pointer file before the heavy scans so the choice survives a restart
+   *  even if those scans fail; callers persist it into prefs themselves. */
+  async init(archiveOverride) {
     // ── Step 1: read the pointer file from appDataDir/gnos/archive_path.json ──
     // This is a tiny file that always lives in the default location regardless
     // of where the user's archive is. It tells us the archive path so we can
     // point storage there before loading anything else.
-    const savedArchivePath = await loadArchivePointer()
+    const savedArchivePath = archiveOverride || await loadArchivePointer()
     if (savedArchivePath) {
       // Set archivePath in the store NOW so getBaseDir() resolves to the archive
       set({ archivePath: savedArchivePath })
+      resetBaseDir()
     }
 
     // ── Step 2: preferences first (one small file) so the theme + prefs paint
@@ -786,12 +799,29 @@ const useAppStore = create((set, get) => ({
             titlebarLayout: migrateTitlebarLayout(titlebarLayout, titlebarItems),
             // Pinned sidebar starts open
             ...(sidebarPinned ? { sideNavOpen: true } : {}),
-            archivePath: archivePath || savedArchivePath,
-            onboardingComplete })
+            // An explicit override (the user just picked this folder) beats the
+            // prefs file we just read OUT of that folder — see init()'s doc.
+            archivePath: archiveOverride || archivePath || savedArchivePath,
+            // A brand-new archive has no prefs of its own, so its
+            // onboardingComplete reads false and would bounce an established
+            // user back into onboarding. Switching archives is not a reset.
+            onboardingComplete: archiveOverride ? true : onboardingComplete })
       applyTheme(themeKey, customThemes)
     } else {
       applyTheme('dark')
+      // Same guard as the prefs branch: an archive with no prefs file at all
+      // is a fresh folder, not a first run of the app. Step 1 already set
+      // archivePath from the override; keep the user out of onboarding too.
+      if (archiveOverride) set({ onboardingComplete: true })
     }
+
+    // An explicit switch is a durable choice, so write it to the pointer file
+    // immediately — before the heavy scans below, which can throw on a folder
+    // that turns out to be unreadable. Getting the pointer down first means a
+    // relaunch still comes up pointing at what the user picked, rather than
+    // silently reverting to the old archive.
+    // (saveArchivePointer logs and swallows its own failures.)
+    if (archiveOverride) await saveArchivePointer(archiveOverride)
 
     // ── Step 3: FAST PASS — paint from the single-file flat indexes so the real
     //           library/notebooks appear on first frame. These are one JSON read
@@ -935,6 +965,60 @@ const useAppStore = create((set, get) => ({
         ...(calendars?.length ? { calendars } : {}),
       })
     } catch (err) { console.debug('[Gnos] refreshFromDisk failed', err) }
+  },
+
+  /** User-invoked "reload the library from disk" (Cmd+R / View ▸ Reload
+   *  Library). Deliberately stronger than refreshFromDisk in two ways:
+   *
+   *   1. It runs syncFolderCollections() first, so files/folders added or
+   *      removed OUTSIDE the app (synced from another device, moved in
+   *      Finder) are reconciled before we read the indexes back — a plain
+   *      index read would miss them entirely.
+   *   2. It assigns every collection UNCONDITIONALLY, where refreshFromDisk
+   *      skips empty arrays (`...(library?.length ? …)`). That guard is
+   *      right for the focus-triggered refresh — an empty read there is far
+   *      more likely a half-written index than a real emptying, and blanking
+   *      the user's library on a stray focus event would be alarming. But it
+   *      also means deletions made elsewhere never disappear from this
+   *      window. When the user explicitly asks to reload, an empty result IS
+   *      the answer, so it wins.
+   *
+   *  `reloading` drives the spinner/disabled state in the UI and guards
+   *  against overlapping runs from key-repeat on the shortcut. */
+  reloading: false,
+  async reloadLibrary() {
+    if (get().reloading) return
+    set({ reloading: true })
+    try {
+      // Reconcile disk → collections_meta BEFORE reading the indexes, so
+      // externally-added folders/notes are already registered by the time we
+      // load. Non-fatal: a failure here just means we reload the indexes as
+      // they stand.
+      try { await syncFolderCollections() }
+      catch (err) { console.debug('[Gnos] reloadLibrary: folder sync failed', err) }
+      const [library, notebooks, sketchbooks, collections, flashcardDecks, calendarEvents, calendars] = await Promise.all([
+        loadLibrary(),
+        loadNotebooksMeta(),
+        loadSketchbooksMeta(),
+        getJSON('collections_meta', []),
+        getJSON('flashcard_decks', []),
+        loadCalendarEvents(),
+        loadCalendars(),
+      ])
+      set({
+        library: library || [],
+        notebooks: notebooks || [],
+        sketchbooks: sketchbooks || [],
+        collections: collections || [],
+        flashcardDecks: flashcardDecks || [],
+        calendarEvents: calendarEvents || [],
+        calendars: calendars || [],
+      })
+    } catch (err) {
+      console.warn('[Gnos] reloadLibrary failed', err)
+    } finally {
+      set({ reloading: false })
+    }
   },
 
   async persistLibrary() {

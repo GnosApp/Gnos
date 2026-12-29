@@ -289,7 +289,28 @@ export default function SettingsWindowView() {
       const { open } = await import('@tauri-apps/plugin-dialog')
       const sel = await open({ directory: true, multiple: false, title: 'Select Archive Folder' })
       if (!sel) return
-      pref('archivePath', sel) // persist + broadcast — the main window reloads its data
+      // Ensure the new archive has the folders the app expects, so the main
+      // window's re-init scans a well-formed archive rather than creating them
+      // mid-scan. Matches the sidebar's switcher.
+      const { exists, mkdir } = await import('@tauri-apps/plugin-fs')
+      const { join } = await import('@tauri-apps/api/path')
+      for (const sub of ['books', 'notebooks', 'sketches', 'audio']) {
+        const subPath = await join(sel, sub)
+        if (!(await exists(subPath))) await mkdir(subPath, { recursive: true })
+      }
+      // Spelled out rather than using pref(), because the ordering matters
+      // and pref() is fire-and-forget. The prefs write must land in the OLD
+      // archive (baseDir still points there) — that file is what the main
+      // window reads back on the broadcast, and it now names the new archive.
+      // persistPreferences also rewrites the archive pointer, so a cold start
+      // finds the new folder. Only once that write has actually completed do
+      // we repoint this window's storage; resetting sooner would race the
+      // write into the wrong folder.
+      useAppStore.setState({ archivePath: sel })
+      await useAppStore.getState().persistPreferences()
+      const { resetBaseDir } = await import('@/lib/storage')
+      resetBaseDir() // later settings changes now write to the chosen archive
+      await broadcast() // main window re-inits against the new archive
     } catch (e) { console.error('archive switch failed:', e) }
   }
 

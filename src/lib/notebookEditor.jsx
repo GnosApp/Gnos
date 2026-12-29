@@ -1486,29 +1486,72 @@ export function _sanitizeSvg(src) {
 
 // Mermaid is a very large dependency — loaded on first use only, then reused.
 let _mermaidPromise = null
+let _mermaidTheme = ''
+
+// Diagram colours come from the app theme, mixed to OPAQUE hex: mermaid derives
+// more colours from these and cannot read var() or color-mix().
+function diagramTheme() {
+  const css = getComputedStyle(document.documentElement)
+  const v = (name, fb) => {
+    const h = css.getPropertyValue(name).trim()
+    if (/^#[0-9a-f]{6}$/i.test(h)) return h
+    return /^#[0-9a-f]{3}$/i.test(h) ? '#' + [...h.slice(1)].map(c => c + c).join('') : fb
+  }
+  const bg = v('--bg', '#f6f8fa'), text = v('--text', '#1f2328'), accent = v('--accent', '#0969da')
+  const mix = (a, b, t) => '#' + [1, 3, 5].map(i => {
+    const x = parseInt(a.slice(i, i + 2), 16), y = parseInt(b.slice(i, i + 2), 16)
+    return Math.round(y + (x - y) * t).toString(16).padStart(2, '0')
+  }).join('')
+  const node = mix(accent, bg, 0.12), edge = mix(accent, bg, 0.45), line = mix(text, bg, 0.5)
+  const soft = mix(text, bg, 0.05), rule = mix(text, bg, 0.18)
+  const vars = {
+    darkMode: (parseInt(bg.slice(1, 3), 16) * 299 + parseInt(bg.slice(3, 5), 16) * 587 + parseInt(bg.slice(5, 7), 16) * 114) / 1000 < 128,
+    background: bg, textColor: text, titleColor: text, lineColor: line, fontSize: '15px',
+    primaryColor: node, primaryTextColor: text, primaryBorderColor: edge,
+    secondaryColor: soft, secondaryTextColor: text, secondaryBorderColor: rule,
+    tertiaryColor: soft, tertiaryTextColor: text, tertiaryBorderColor: rule,
+    mainBkg: node, nodeBorder: edge, clusterBkg: soft, clusterBorder: rule, edgeLabelBackground: bg,
+    actorBkg: node, actorBorder: edge, actorTextColor: text, actorLineColor: rule,
+    signalColor: line, signalTextColor: text, noteBkgColor: soft, noteBorderColor: rule, noteTextColor: text,
+    pieStrokeColor: bg, pieStrokeWidth: '3px', pieOuterStrokeWidth: '0px', pieOpacity: '1',
+    pieTitleTextColor: text, pieSectionTextColor: text, pieLegendTextColor: text,
+    pieSectionTextSize: '15px', pieLegendTextSize: '15px',
+  }
+  // One hue, stepped, so slices read as a set and the text stays legible on all
+  ;[0.62, 0.42, 0.27, 0.16, 0.52, 0.34, 0.21, 0.11, 0.57, 0.38, 0.24, 0.14].forEach((t, i) => { vars[`pie${i + 1}`] = mix(accent, bg, t) })
+  return vars
+}
+
+const DIAGRAM_FONT = "'Stack Sans Text', 'Satoshi', system-ui, -apple-system, sans-serif"
+
 export function getMermaid() {
-  if (!_mermaidPromise) {
-    _mermaidPromise = import('mermaid').then(m => {
-      const mer = m.default || m
-      // Follow the app's theme — a light-on-white diagram in a dark notebook is
-      // unreadable. Read the real background so custom themes work too.
-      let dark = true
-      try {
-        const bg = getComputedStyle(document.body).backgroundColor || ''
-        const n = bg.match(/\d+/g)
-        if (n && n.length >= 3) dark = (+n[0] * 299 + +n[1] * 587 + +n[2] * 114) / 1000 < 128
-      } catch { /* default dark */ }
+  if (!_mermaidPromise) _mermaidPromise = import('mermaid').then(m => m.default || m)
+  return _mermaidPromise.then(async mer => {
+    const themeVariables = diagramTheme(), key = JSON.stringify(themeVariables)
+    if (key !== _mermaidTheme) {   // first run, or the app theme changed
+      _mermaidTheme = key
+      // Labels are measured before layout, so the font has to be there already
+      try { await document.fonts.load("500 15px 'Stack Sans Text'") } catch { /* falls back */ }
       mer.initialize({
         startOnLoad: false,
         securityLevel: 'strict',
-        theme: dark ? 'dark' : 'default',
-        fontFamily: "'trebuchet ms', verdana, arial, sans-serif",
-        fontSize: 16,
+        theme: 'base',
+        themeVariables,
+        fontFamily: DIAGRAM_FONT,
+        fontSize: 15,
+        flowchart: { curve: 'basis', padding: 14, nodeSpacing: 44, rankSpacing: 46 },
+        themeCSS: `
+          .node rect, .cluster rect, rect.actor, .note { rx: 9px; ry: 9px; }
+          .node rect, .node circle, .node polygon, .node path { stroke-width: 1.5px; }
+          .flowchart-link, .messageLine0, .messageLine1 { stroke-width: 1.5px; }
+          .nodeLabel, .actor > tspan { font-weight: 500; }
+          .edgeLabel, .edgeLabel p, .labelBkg { background-color: ${themeVariables.background} !important; }
+          .edgeLabel rect { opacity: 1; fill: ${themeVariables.background}; }
+        `,
       })
-      return mer
-    })
-  }
-  return _mermaidPromise
+    }
+    return mer
+  })
 }
 
 /** Render any pending `.nb-mermaid` placeholders inside `root`. Idempotent —
@@ -3627,34 +3670,28 @@ export class HabitsWidget {
             return { x, y, count, k, d }
           })
 
-          if (pts.length > 1) {
-            // Area
-            const area = document.createElementNS(NS, 'path')
-            area.setAttribute('d', `M${pts[0].x},${PAD_T + innerH} ` + pts.map(p => `L${p.x},${p.y}`).join(' ') + ` L${pts[pts.length-1].x},${PAD_T + innerH} Z`)
-            area.setAttribute('fill', 'var(--accent)'); area.setAttribute('fill-opacity', '0.12')
-            svg.appendChild(area)
-            // Line
-            const lp = document.createElementNS(NS, 'path')
-            lp.setAttribute('d', `M${pts.map(p => `${p.x},${p.y}`).join(' L')}`)
-            lp.setAttribute('stroke', 'var(--accent)'); lp.setAttribute('stroke-width', '2')
-            lp.setAttribute('fill', 'none'); lp.setAttribute('stroke-linejoin', 'round'); lp.setAttribute('stroke-linecap', 'round')
-            svg.appendChild(lp)
-          }
-
-          // Dots
-          pts.forEach(p => {
-            const c = document.createElementNS(NS, 'circle')
-            c.setAttribute('cx', p.x); c.setAttribute('cy', p.y)
-            c.setAttribute('r', '3'); c.setAttribute('fill', 'var(--accent)')
+          // One rounded column per day. Solid fills only; days with nothing done
+          // keep a short baseline tick, days still to come stay empty.
+          const slot = innerW / Math.max(1, data.length), bw = Math.min(14, slot * 0.62)
+          pts.forEach((p, i) => {
+            p.x = PAD_L + slot * (i + 0.5)
+            if (p.d > today && !p.count) return
+            const h = p.count ? PAD_T + innerH - p.y : 2
+            const bar = document.createElementNS(NS, 'rect')
+            bar.setAttribute('x', p.x - bw / 2); bar.setAttribute('y', PAD_T + innerH - h)
+            bar.setAttribute('width', bw); bar.setAttribute('height', h)
+            bar.setAttribute('rx', Math.min(4, h / 2))
+            bar.style.fill = p.count === maxY ? 'var(--accent)'
+              : p.count ? 'color-mix(in srgb, var(--accent) 50%, var(--bg))' : 'var(--border)'
             const t = document.createElementNS(NS, 'title')
             t.textContent = `${p.k}: ${p.count}/${maxY}`
-            c.appendChild(t); svg.appendChild(c)
+            bar.appendChild(t); svg.appendChild(bar)
           })
 
           // X labels (sparse)
           const step = Math.max(1, Math.ceil(data.length / 7))
           pts.forEach((p, i) => {
-            if (i % step !== 0 && i !== pts.length - 1) return
+            if (i % step !== 0) return
             const xt = document.createElementNS(NS, 'text')
             xt.setAttribute('x', p.x); xt.setAttribute('y', H - 4)
             xt.setAttribute('text-anchor', 'middle'); xt.setAttribute('font-size', '9')
@@ -3786,7 +3823,14 @@ export class HabitsWidget {
               const done = !!(data.log[k] && data.log[k][hi])
               const isToday = k === todayKey
               const cell = document.createElement('div')
+              // Consecutive days join into one bar, so a streak reads as a length
+              const doneOn = off => {
+                const n = new Date(d); n.setDate(d.getDate() + off)
+                return n >= dates[0] && n <= dates[dates.length - 1] && !!data.log[widget._dk(n)]?.[hi]
+              }
               cell.className = 'cm-habits-cell' + (done ? ' done' : '') + (isToday ? ' today' : '')
+                + (d > today ? ' future' : '')
+                + (done && doneOn(-1) ? ' join-l' : '') + (done && doneOn(1) ? ' join-r' : '')
               cell.title = `${hName} — ${k}`
               cell.onclick = e => {
                 e.stopPropagation()

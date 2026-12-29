@@ -643,7 +643,7 @@ export default function GraphView3D() {
         </div>
       </QuickAccess>
 
-      <div style={{ flex: 1, position: 'relative', overflow: 'hidden', background: 'radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--surfaceAlt) 55%, var(--bg)) 0%, var(--bg) 70%)' }}>
+      <div style={{ flex: 1, position: 'relative', overflow: 'hidden', background: 'var(--bg)' }}>
         {!loading && (
           <Canvas
             camera={{ position: [0, 25, 130], fov: 55, near: 1, far: 4000 }}
@@ -950,13 +950,18 @@ function SceneContent({ simRef, settingsRef, onHoverChange, onFocus, onOpen, onD
         <meshBasicMaterial visible={false} />
       </mesh>
 
-      {cfg.glowEnabled && (
+      {cfg.glowEnabled && isThemeDark() && (
         <EffectComposer multisampling={0}>
           <Bloom mipmapBlur luminanceThreshold={0.55} luminanceSmoothing={0.2} intensity={0.9} />
         </EffectComposer>
       )}
     </>
   )
+}
+
+// Labels follow the theme: text colour, outlined in the page colour.
+function themeVar(name, fallback) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
 }
 
 function NodeMesh({ node, color, simRef, settingsRef, meshRefs, onPointerDownNode, onHoverChange, onClick }) {
@@ -1004,10 +1009,10 @@ function NodeMesh({ node, color, simRef, settingsRef, meshRefs, onPointerDownNod
       {showLabel && !isDimmed && (
         <Billboard position={[0, r + 6, 0]}>
           <Text
-            fontSize={node.isHub || isSelected ? 4.2 : 3.2}
-            color={isSelected ? color : 'white'}
-            outlineWidth={0.35}
-            outlineColor="black"
+            fontSize={node.isHub || isSelected ? 7 : 5.5}
+            color={isSelected ? color : themeVar('--text', '#1a1a1a')}
+            outlineWidth={0.6}
+            outlineColor={themeVar('--bg', '#f5f0e8')}
             anchorX="center" anchorY="bottom"
             maxWidth={80}
           >
@@ -1074,7 +1079,7 @@ function EdgesLayer({ simRef, settingsRef }) {
     <>
       <lineSegments ref={strongRef}>
         <bufferGeometry />
-        <lineBasicMaterial color="#9aa4c7" transparent opacity={0.35} />
+        <lineBasicMaterial color={isThemeDark() ? '#6b7280' : '#9aa1ab'} />
       </lineSegments>
       <lineSegments ref={weakRef}>
         <bufferGeometry />

@@ -1035,6 +1035,8 @@ pub fn run() {
         .item(&PredefinedMenuItem::separator(handle)?)
         .item(&tauri::menu::MenuItem::with_id(handle, "manage_collections", "Manage Collections…", true, Some("CmdOrCtrl+Shift+M"))?)
         .item(&PredefinedMenuItem::separator(handle)?)
+        .item(&tauri::menu::MenuItem::with_id(handle, "reload_library", "Reload Library", true, Some("CmdOrCtrl+R"))?)
+        .item(&PredefinedMenuItem::separator(handle)?)
         .item(&tauri::menu::MenuItem::with_id(handle, "customize_toolbar", "Customize Toolbar…", true, None::<&str>)?)
         .item(&tauri::menu::MenuItem::with_id(handle, "page_settings", "Page Settings…", true, Some("CmdOrCtrl+Alt+,"))?)
         .build()?;

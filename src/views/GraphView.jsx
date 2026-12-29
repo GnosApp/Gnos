@@ -49,12 +49,21 @@ const LIGHT_NODE_COLORS = Object.fromEntries(
 let ACTIVE_COLORS = NODE_COLORS
 function activePalette() { return isThemeDark() ? NODE_COLORS : LIGHT_NODE_COLORS }
 
-// #rrggbb + alpha 0..1 → rgba() string; falls back to a neutral gray.
-function hexWithAlpha(hex, a) {
-  const m = (hex || '').match(/^#([0-9a-f]{6})$/i)
-  if (!m) return `rgba(128,128,128,${a})`
-  const n = parseInt(m[1], 16)
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`
+// Any CSS hex colour → [r,g,b], or null.
+function hexRgb(hex) {
+  let h = (hex || '').trim().replace('#', '')
+  if (/^[0-9a-f]{3}$/i.test(h)) h = [...h].map(c => c + c).join('')
+  if (!/^[0-9a-f]{6}$/i.test(h)) return null
+  const n = parseInt(h, 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+// `amount` of colour laid over the background, as one OPAQUE colour. Nodes and
+// edges are drawn with this instead of globalAlpha so nothing shows through.
+function tint(color, bg, amount) {
+  const c = hexRgb(color), b = hexRgb(bg)
+  if (!c || !b) return color
+  const t = Math.max(0, Math.min(1, amount))
+  return `rgb(${c.map((v, i) => Math.round(b[i] + (v - b[i]) * t)).join(',')})`
 }
 
 const ALL_TYPES = ['notebook','book','audio','sketchbook','flashcard']
@@ -468,7 +477,6 @@ export default function GraphView() {
       const style     = getComputedStyle(document.documentElement)
       const textColor = style.getPropertyValue('--text').trim()    || '#1a1a1a'
       const bgColor   = style.getPropertyValue('--bg').trim()      || '#f5f0e8'
-      const borderCol = style.getPropertyValue('--border').trim()  || 'rgba(128,128,128,0.3)'
       const accentCol = style.getPropertyValue('--accent').trim()  || '#388bfd'
       ACTIVE_COLORS   = (hexLuminance(bgColor) ?? 0) <= 128 ? NODE_COLORS : LIGHT_NODE_COLORS
 
@@ -536,6 +544,25 @@ export default function GraphView() {
           node.spawnProgress = Math.min((node.spawnProgress ?? 0) + 0.055, 1)
       }
 
+      // Keep linked nodes apart, with room for a label underneath. Strays are
+      // already spaced by their spiral.
+      const linked = sim.nodes.filter(n => n.linkCount > 0 || n.isHub)
+      for (let i = 0; i < linked.length; i++) {
+        for (let j = i + 1; j < linked.length; j++) {
+          const a = linked[i], b = linked[j]
+          let dx = b.x - a.x, dy = b.y - a.y
+          const gap = nodeRadius(a, cfg.nodeSizeMul) + nodeRadius(b, cfg.nodeSizeMul) + 58
+          if (Math.abs(dx) > gap || Math.abs(dy) > gap) continue
+          let d = Math.hypot(dx, dy)
+          if (d >= gap) continue
+          if (d < 0.01) { dx = Math.cos(i + j); dy = Math.sin(i + j); d = 1 }
+          const push = (gap - d) * 0.12
+          const ux = (dx / d) * push, uy = (dy / d) * push
+          if (sim.dragNode?.id !== a.id) { a.x -= ux; a.y -= uy }
+          if (sim.dragNode?.id !== b.id) { b.x += ux; b.y += uy }
+        }
+      }
+
       // ── Render ─────────────────────────────────────────────────────────────
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, W, H)
@@ -576,10 +603,8 @@ export default function GraphView() {
           ctx.beginPath()
           ctx.moveTo(from.x, from.y)
           ctx.lineTo(to.x, to.y)
-          ctx.strokeStyle = edge.color
-            ? `${edge.color}${Math.round(alpha * 255).toString(16).padStart(2, '0')}`
-            : hexWithAlpha(textColor, alpha * 0.6)
-          ctx.lineWidth = 0.9 / z
+          ctx.strokeStyle = tint(edge.color || textColor, bgColor, alpha * 1.6)
+          ctx.lineWidth = 1 / z
           ctx.stroke()
         }
         ctx.setLineDash([])
@@ -607,7 +632,7 @@ export default function GraphView() {
           const mx   = (from.x + to.x) / 2
           const my   = (from.y + to.y) / 2
           const perp = { x: -(dy / dist), y: dx / dist }
-          const bow  = Math.min(dist * 0.22, 60) * Math.max(stretchRatio - 1, 0)
+          const bow  = dist * 0.12 * Math.min(Math.max(stretchRatio - 1, 0), 1)
           const cpx  = mx + perp.x * bow
           const cpy  = my + perp.y * bow
 
@@ -626,9 +651,10 @@ export default function GraphView() {
           ctx.moveTo(from.x, from.y)
           ctx.quadraticCurveTo(cpx, cpy, to.x, to.y)
           ctx.strokeStyle = isConnected
-            ? hexWithAlpha(accentCol, Math.min(alpha, 0.9))
-            : hexWithAlpha(textColor, alpha * 0.45)
-          ctx.lineWidth = (isConnected ? 2.8 : (from.isHub || to.isHub ? 2.0 : 1.4)) / z
+            ? tint(accentCol, bgColor, Math.min(alpha, 0.9))
+            : tint(textColor, bgColor, alpha * 0.42)
+          ctx.lineWidth = (isConnected ? 2.25 : 1.5) / z
+          ctx.lineCap   = 'round'
           ctx.stroke()
         }
       }
@@ -636,6 +662,7 @@ export default function GraphView() {
       // Nodes — hubs last so they render on top
       const sorted = [...sim.nodes].sort((a, b) => (a.isHub ? 1 : 0) - (b.isHub ? 1 : 0))
       const nMul   = cfg.nodeSizeMul
+      const labels = []
 
       for (const node of sorted) {
         const color      = ACTIVE_COLORS[node.type] || '#888'
@@ -647,32 +674,26 @@ export default function GraphView() {
         const hoverDim   = hovIds && !hovIds.has(node.id) ? 0.35 : 1
         const dimAlpha   = (isLit ? 1 : 0.1) * hoverDim * sp
 
-        ctx.globalAlpha = dimAlpha
-
-        // Glow halo for hubs (and selected node)
-        if ((node.isHub && cfg.glowEnabled) || isSelected) {
-          const glowR = isSelected ? r * 4 : r * 3
-          const grd   = ctx.createRadialGradient(node.x, node.y, 0, node.x, node.y, glowR)
-          grd.addColorStop(0, isSelected ? `${color}66` : `${color}44`)
-          grd.addColorStop(1, `${color}00`)
-          ctx.beginPath()
-          ctx.arc(node.x, node.y, glowR, 0, Math.PI * 2)
-          ctx.fillStyle = grd
-          ctx.fill()
-        }
-
-        if (hovered || isSelected) {
-          ctx.beginPath()
-          ctx.arc(node.x, node.y, r + (isSelected ? 5 : 4) / z, 0, Math.PI * 2)
-          ctx.strokeStyle = isSelected ? color : `${color}99`
-          ctx.lineWidth   = (isSelected ? 2 : 1.5) / z
-          ctx.stroke()
-        }
-
+        // Solid disc with a background-coloured gap, so edges stop cleanly at
+        // the node instead of running into (or through) it.
+        const gapW = 3 / z
+        ctx.beginPath()
+        ctx.arc(node.x, node.y, r + gapW, 0, Math.PI * 2)
+        ctx.fillStyle = bgColor
+        ctx.fill()
         ctx.beginPath()
         ctx.arc(node.x, node.y, r, 0, Math.PI * 2)
-        ctx.fillStyle = (hovered || isSelected) ? color : `${color}E6`
+        ctx.fillStyle = tint(color, bgColor, dimAlpha)
         ctx.fill()
+
+        // One crisp ring marks a hub, a hovered node or the selection
+        if (hovered || isSelected || (node.isHub && cfg.glowEnabled)) {
+          ctx.beginPath()
+          ctx.arc(node.x, node.y, r + gapW + 1 / z, 0, Math.PI * 2)
+          ctx.strokeStyle = tint(color, bgColor, (hovered || isSelected ? 1 : 0.4) * dimAlpha)
+          ctx.lineWidth   = 2 / z
+          ctx.stroke()
+        }
 
         // Labels — always show for selected/connected nodes, otherwise respect setting
         const sl = cfg.showLabels
@@ -685,42 +706,47 @@ export default function GraphView() {
         const ambient    = !isSelected && !hovered && !node.isHub
         const labelAlpha = ambient ? labelFade : 1
         if (showLabel && isLit && labelAlpha > 0.02) {
-          const fSize = (isSelected ? 11.5 : node.isHub ? 10.5 : 8.5) / z
-          ctx.font    = `${(isSelected || node.isHub) ? 700 : 500} ${fSize}px 'Stack Sans Text', system-ui, -apple-system, sans-serif`
-          ctx.textAlign = 'center'
-
-          // Pill background so the label is readable on any theme
-          const rawTitle = node.title || ''
-          const label   = rawTitle.length > (node.isHub ? 22 : 18)
-            ? rawTitle.slice(0, node.isHub ? 21 : 17) + '…'
-            : rawTitle
-          const padding = 4 / z
-          const tw      = ctx.measureText(label).width
-          const lx      = node.x
-          const ly      = node.y + r + 13 / z
-          const ph      = fSize + padding * 2
-          const pw      = tw + padding * 3
-
-          // Semi-transparent background pill using theme bg color
-          ctx.globalAlpha = dimAlpha * labelAlpha * 0.85
-          ctx.fillStyle   = bgColor
-          ctx.beginPath()
-          ctx.roundRect?.(lx - pw / 2, ly - ph * 0.78, pw, ph, ph / 2)
-            ?? ctx.rect(lx - pw / 2, ly - ph * 0.78, pw, ph)
-          ctx.fill()
-          // Hairline border so pills read as chips, not smudges
-          ctx.strokeStyle = borderCol
-          ctx.lineWidth   = 1 / z
-          ctx.stroke()
-
-          // Text in theme text color
-          ctx.globalAlpha = dimAlpha * labelAlpha
-          ctx.fillStyle   = isSelected ? color : textColor
-          ctx.fillText(label, lx, ly)
-        }
-
-        ctx.globalAlpha = 1
+          labels.push({
+            node, color, isSelected, top: node.y + r + 7 / z, alpha: dimAlpha * labelAlpha,
+            rank: isSelected ? 3 : hovered ? 2 : node.isHub ? 1 : 0,
+          })
+        } else node.labelVis = 0
       }
+
+      // Labels: plain type with a background-coloured outline, like a map. Most
+      // important first; a label that would land on another label or on a node
+      // fades out until there is room for it.
+      labels.sort((a, b) => b.rank - a.rank || b.node.linkCount - a.node.linkCount || (a.node.id < b.node.id ? -1 : 1))
+      const taken = []
+      ctx.textAlign    = 'center'
+      ctx.textBaseline = 'top'
+      ctx.lineJoin     = 'round'
+      for (const { node, color, isSelected, top, alpha, rank } of labels) {
+        const fSize = (rank ? 12.5 : 11) / z
+        ctx.font    = `${rank ? 650 : 500} ${fSize}px 'Stack Sans Text', system-ui, -apple-system, sans-serif`
+        const max   = node.isHub ? 26 : 22
+        const raw   = node.title || ''
+        const label = raw.length > max ? raw.slice(0, max - 1).trimEnd() + '…' : raw
+        const hw    = ctx.measureText(label).width / 2 + 3 / z
+        const box   = [node.x - hw, top - 2 / z, node.x + hw, top + fSize + 3 / z]
+        const hits  = rank < 2 && (
+          taken.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])
+          || sorted.some(n => n !== node && Math.hypot(
+            n.x - Math.max(box[0], Math.min(n.x, box[2])),
+            n.y - Math.max(box[1], Math.min(n.y, box[3]))) < nodeRadius(n, nMul))
+        )
+        if (!hits) taken.push(box)
+        node.labelVis = (node.labelVis ?? 0) + ((hits ? 0 : 1) - (node.labelVis ?? 0)) * 0.14
+        if (node.labelVis < 0.02) continue
+        ctx.globalAlpha = Math.min(1, alpha * node.labelVis)
+        ctx.strokeStyle = bgColor
+        ctx.lineWidth   = 4 / z
+        ctx.strokeText(label, node.x, top)
+        ctx.fillStyle   = isSelected ? color : textColor
+        ctx.fillText(label, node.x, top)
+      }
+      ctx.globalAlpha  = 1
+      ctx.textBaseline = 'alphabetic'
 
       // Sector anchor labels
       if (cfg.showSectorLabels && z < 0.9) {
@@ -1080,7 +1106,7 @@ export default function GraphView() {
       </QuickAccess>
 
       {/* Canvas container */}
-      <div ref={containerRef} style={{ flex:1, position:'relative', overflow:'hidden', background:'radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--surfaceAlt) 55%, var(--bg)) 0%, var(--bg) 70%)' }}>
+      <div ref={containerRef} style={{ flex:1, position:'relative', overflow:'hidden', background:'var(--bg)' }}>
 
         {/* Dot-grid background — shared canvas-surface constants (matches sketchbook) */}
         <div style={{
@@ -1338,7 +1364,7 @@ function NebuliSettings({
               onChange={v => onChange({ collectionEdgeOpacity: v })}
             />
           )}
-          <ToggleRow label="Hub Glow"            value={settings.glowEnabled}      onChange={v => onChange({ glowEnabled: v })} />
+          <ToggleRow label="Hub Rings"            value={settings.glowEnabled}      onChange={v => onChange({ glowEnabled: v })} />
           <ToggleRow label="Focus Zoom"          value={settings.focusZoom}        onChange={v => onChange({ focusZoom: v })} />
           <ToggleRow label="Sector Labels"       value={settings.showSectorLabels} onChange={v => onChange({ showSectorLabels: v })} />
           <ToggleRow label="Legend"              value={settings.showLegend}       onChange={v => onChange({ showLegend: v })} />

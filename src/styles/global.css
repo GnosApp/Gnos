@@ -1591,8 +1591,8 @@ mark.nb-find-mark-active {
 .cm-habits-title { font-size: 13px; font-weight: 700; color: var(--text); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cm-habits-empty { font-size: 12px; color: var(--textDim); padding: 6px 0 8px; }
 .cm-habits-grid { display: flex; flex-direction: column; gap: 3px; overflow: hidden; padding-bottom: 2px; }
-.cm-habits-row { display: flex; align-items: center; gap: 2px; width: 100%; }
-.cm-habits-row.date-hdr-row { margin-bottom: 2px; opacity: 0.7; }
+.cm-habits-row { display: flex; align-items: center; gap: 0; width: 100%; }
+.cm-habits-row.date-hdr-row { margin-bottom: 0; }
 .cm-habits-name-cell { width: 86px; min-width: 86px; flex-shrink: 0; display: flex; align-items: center; gap: 3px; padding-right: 4px; }
 .cm-habits-name { font-size: 11px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; cursor: pointer; }
 .cm-habits-name:hover { color: var(--accent); }
@@ -1606,11 +1606,15 @@ mark.nb-find-mark-active {
 .cm-habits-drag-handle:active { cursor: grabbing; }
 .cm-habits-day-lbl { flex: 1 1 0; min-width: 0; aspect-ratio: 1; font-size: 8px; color: var(--textDim); display: flex; align-items: center; justify-content: center; user-select: none; }
 .cm-habits-today-lbl { color: var(--accent); font-size: 10px; font-weight: 700; }
-.cm-habits-cell { flex: 1 1 0; min-width: 0; aspect-ratio: 1; border-radius: 3px; background: var(--surfaceAlt); border: 1px solid var(--borderSubtle); cursor: pointer; transition: background 0.1s, border-color 0.1s; }
-.cm-habits-cell:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surfaceAlt)); }
-.cm-habits-cell.done { background: var(--accent); border-color: var(--accent); }
-.cm-habits-cell.today { box-shadow: 0 0 0 1.5px var(--accent); }
-.cm-habits-cell.done.today { background: var(--accent); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 50%, transparent); }
+.cm-habits-cell { flex: 1 1 0; min-width: 0; aspect-ratio: 1; position: relative; background: none; border: 0; cursor: pointer; }
+/* a dot for a day not done, a bar for a run of days that were */
+.cm-habits-cell::before { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: var(--border); transition: background 0.1s; }
+.cm-habits-cell.future::before { background: var(--borderSubtle); }
+.cm-habits-cell:not(.done):hover::before { width: 8px; height: 8px; margin: -4px 0 0 -4px; background: var(--accent); }
+.cm-habits-cell.done::before { left: 2px; right: 2px; top: 50%; width: auto; height: 12px; margin: -6px 0 0; border-radius: 6px; background: var(--accent); }
+.cm-habits-cell.done.join-l::before { left: -0.5px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.cm-habits-cell.done.join-r::before { right: -0.5px; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.cm-habits-cell.today:not(.done)::before { width: 8px; height: 8px; margin: -4px 0 0 -4px; background: var(--bg); box-shadow: 0 0 0 1.5px var(--accent); }
 .cm-habits-add-row { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--borderSubtle); }
 .cm-habits-add-btn { background: var(--surfaceAlt); border: 1px solid var(--border); border-radius: 6px; color: var(--textDim); cursor: pointer; padding: 3px 11px; font-size: 15px; line-height: 1.5; flex-shrink: 0; transition: color 0.1s, border-color 0.1s, background 0.1s; }
 .cm-habits-add-btn:hover { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surfaceAlt)); }
@@ -3639,7 +3643,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 /* 13. Inline notebook widgets — unified container language
    (matches the /timer pill: surfaceAlt, hairline border, 12px radius) */
-.cm-habits-widget, .cm-calendar-widget, .cm-pomo-widget {
+.cm-habits-widget { background: var(--bg) !important; border: 1px solid var(--border) !important; border-radius: 12px !important; box-shadow: none !important; }
+.cm-calendar-widget, .cm-pomo-widget {
   background: var(--surfaceAlt) !important;
   border: 1px solid var(--borderSubtle) !important;
   border-radius: 12px !important;
