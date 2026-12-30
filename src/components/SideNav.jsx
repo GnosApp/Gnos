@@ -2,13 +2,18 @@ import { useEffect, useRef, useState, useContext, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { PaneContext } from '@/lib/PaneContext'
 import useAppStore from '@/store/useAppStore'
-import { generateCoverColor, makeId } from '@/lib/utils'
+import { coverBackground } from '@/lib/utils'
 import { useIsMobile } from '@/lib/useIsMobile'
 import { resetBaseDir } from '@/lib/storage'
 import { Toggle, Slider } from '@/components/Controls'
 import { IconQuill } from '@/components/icons'
 import { ContextMenu } from '@/components/ContextMenu'
 import { AddPopup } from '@/components/AddPopup'
+import { deleteItems, deleteCollection } from '@/lib/deleteItems'
+import { useEscape } from '@/lib/useEscape'
+import { useNoteTextSearch } from '@/lib/noteSearch'
+import { createNotebook, startNewItem, createCollection } from '@/lib/createItems'
+import { runLibraryCommand } from '@/lib/libraryCommand'
 import { buildAddToCollectionSubmenu } from '@/lib/collectionSubmenu'
 import { CollectionFace } from '@/lib/collectionIcons'
 import { COLLECTION_ICONS } from '@/lib/collectionIconData'
@@ -122,19 +127,12 @@ const SIDEBAR_WIDTH = 238
 // ─────────────────────────────────────────────────────────────────────────────
 function MiniCover({ item }) {
   const isMobile = useIsMobile()
-  const [c1, c2] = generateCoverColor(item.title)
   const isAudio = item.type === 'audio'
   return (
     <div style={{
       width: 18, height: isMobile ? 30 : 25, borderRadius: 4, flexShrink: 0,
       overflow: 'hidden', position: 'relative',
-      background: item._isNotebook || item._isSketchbook || item._isDeck
-        // Defaults must match the library cards: NotebookCard #2d1b69,
-        // SketchbookCard #0d5eaf, FlashcardDeckCard #7a3b8f. (Was a single
-        // near-black #1a1a2e, so uncoloured notes showed black in the sidebar
-        // but purple in the grid.)
-        ? (item.coverColor || (item._isDeck ? '#7a3b8f' : item._isSketchbook ? '#0d5eaf' : '#2d1b69'))
-        : `linear-gradient(135deg,${c1},${c2})`,
+      background: coverBackground(item),
     }}>
       {item.coverDataUrl
         ? <img src={item.coverDataUrl} alt="" draggable="false" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -148,6 +146,15 @@ function MiniCover({ item }) {
       }
     </div>
   )
+}
+
+function fmtLabel(item) {
+  if (item._isDeck)       return 'CARDS'
+  if (item._isSketchbook) return 'SKETCH'
+  if (item._isNotebook)   return 'NOTE'
+  if (item.type === 'audio') return 'AUDIO'
+  const f = item.format?.toUpperCase()
+  return f === 'EPUB3' ? 'EPUB' : (f || 'TXT')
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -223,20 +230,13 @@ function NavDropdown({ items, onOpen, onMenu, onReorder, activeId, revealSignal 
     </div>
   )
 
-  const fmtLabel = (item) => {
-    if (item._isSketchbook) return 'SKETCH'
-    if (item._isNotebook)   return 'NOTE'
-    if (item.type === 'audio') return 'AUDIO'
-    const f = item.format?.toUpperCase()
-    return f === 'EPUB3' ? 'EPUB' : (f || 'TXT')
-  }
-
   return (
     <div className="nav-dropdown-scroll" ref={scrollRef} style={{ paddingBottom: 2 }}>
       {items.map((item, i) => (
         <div key={item.id}
           data-nav-item={item.id} data-nav-idx={i}
           data-nav-dragging={draggingId === item.id ? 'true' : undefined}
+          onContextMenu={onMenu ? e => { e.preventDefault(); e.stopPropagation(); onMenu(e, item) } : undefined}
           onMouseDown={onReorder ? e => {
             if (e.button !== 0) return
             e.preventDefault()
@@ -279,7 +279,7 @@ function NavDropdown({ items, onOpen, onMenu, onReorder, activeId, revealSignal 
                   const dateStr = d.toLocaleDateString('en-US', { month:'short', day:'numeric' })
                   const h = d.getHours(), m = d.getMinutes()
                   const timeStr = (h || m) ? ` @${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}` : ''
-                  const col = overdue ? '#ff8080' : today ? '#ffc060' : '#a0b8ff'
+                  const col = overdue ? 'var(--overdueText)' : today ? 'var(--dueText)' : 'var(--textDim)'
                   return (
                     <div style={{ fontSize:9, color: col, marginTop:1, fontWeight:600,
                       whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>
@@ -349,6 +349,7 @@ function CollectionSwitcher({ collections, activeCollectionId, onSwitch }) {
   const [editColModal, setEditColModal] = useState(null) // { id, name, color, emoji, icon }
   const pickerRef = useRef()
   const toggleRef = useRef()
+  useEscape(pickerOpen, () => setPickerOpen(false))
 
   useEffect(() => {
     if (!pickerOpen) return
@@ -496,13 +497,10 @@ function CollectionSwitcher({ collections, activeCollectionId, onSwitch }) {
               const col = rowMenu.col
               setEditColModal({ id: col.id, name: col.name, color: col.color || '', emoji: col.emoji || '', icon: col.icon || '' })
             }},
-            { label: 'Delete', icon: ICON_CS_TRASH, danger: true, action: () => {
-              const col = rowMenu.col
-              // Switching off the collection being deleted so the switcher
-              // doesn't point at a dangling id afterward.
-              if (activeCollectionId === col.id) onSwitch(null)
-              useAppStore.getState().removeCollection(col.id)
-              useAppStore.getState().persistCollections()
+            { label: 'Delete', icon: ICON_CS_TRASH, danger: true, action: async () => {
+              const { id } = rowMenu.col
+              const wasActive = activeCollectionId === id
+              if (await deleteCollection(id) && wasActive) onSwitch(null)
             }},
           ]}
         />
@@ -619,9 +617,10 @@ function PiperStatusRow() {
 // UniversalSettingsModal — tabbed settings for all views
 // ─────────────────────────────────────────────────────────────────────────────
 export function UniversalSettingsModal({ onClose }) {
+  useEscape(true, onClose)
   const isMobile = useIsMobile()
   const [tab, setTab] = useState('appearance')
-  const [zenMode, setZenModeLocal] = useState(false)
+  const [zenMode, setZenModeLocal] = useState(() => document.body.classList.contains('zen-active'))
 
   // Sync zenMode with a custom event so App.jsx can respond
   function toggleZenMode() {
@@ -799,7 +798,7 @@ export function UniversalSettingsModal({ onClose }) {
                         useAppStore.getState().setTheme?.(k)
                         await persistPreferences()
                       }
-                    } catch { alert('Invalid theme file') }
+                    } catch { useAppStore.getState().showNotice({ message: 'That file isn’t a Gnos theme.', error: true }, 5000) }
                     e.target.value = ''
                   }} />
               </div>
@@ -973,7 +972,7 @@ export function UniversalSettingsModal({ onClose }) {
                       d.books.filter(b => !ids.has(b.id)).forEach(b => addBook(b))
                       await persistLibrary()
                     }
-                  } catch { alert('Invalid archive file') }
+                  } catch { useAppStore.getState().showNotice({ message: 'That file isn’t a Gnos archive.', error: true }, 5000) }
                   e.target.value = ''
                 }} />
             </>
@@ -1030,13 +1029,13 @@ export function UniversalSettingsModal({ onClose }) {
                 </select>
               </SettingsRow>
               <SettingsSectionLabel>Behaviour</SettingsSectionLabel>
-              <SettingsRow label="Autosave" desc="Notes save automatically as you type">
+              <SettingsRow label="Autosave" desc="When off, notes save when you leave them or press ⌘S">
                 <Toggle on={useAppStore.getState().autosave !== false} onChange={() => pref('autosave', useAppStore.getState().autosave === false)} />
               </SettingsRow>
               <SettingsRow label="Smart list continuation" desc="Press Enter in a list to continue it automatically">
                 <Toggle on={useAppStore.getState().smartListContinuation !== false} onChange={() => pref('smartListContinuation', useAppStore.getState().smartListContinuation === false)} />
               </SettingsRow>
-              <SettingsRow label="Syntax autocomplete" desc="Auto-close ** [ ` marker pairs as you type">
+              <SettingsRow label="Syntax autocomplete" desc="Suggest /commands and close ** and [ pairs as you type">
                 <Toggle on={useAppStore.getState().syntaxAutocomplete !== false} onChange={() => pref('syntaxAutocomplete', useAppStore.getState().syntaxAutocomplete === false)} />
               </SettingsRow>
             </>
@@ -1090,7 +1089,7 @@ export function UniversalSettingsModal({ onClose }) {
             </>
           )}
 
-          {tab === 'plugins' && <PluginsSettingsPanel />}
+          {tab === 'plugins' && <PluginsSettingsPanel onClose={onClose} />}
 
         </div>
 
@@ -1099,7 +1098,7 @@ export function UniversalSettingsModal({ onClose }) {
   )
 }
 
-function PluginsSettingsPanel() {
+function PluginsSettingsPanel({ onClose }) {
   const installedPlugins = useAppStore(s => s.installedPlugins)
   const enabledPluginIds = useAppStore(s => s.enabledPluginIds)
   const setPluginEnabled  = useAppStore(s => s.setPluginEnabled)
@@ -1120,6 +1119,9 @@ function PluginsSettingsPanel() {
           />
         </SettingsRow>
       ))}
+      <button className="sw-btn" style={{ marginTop: 14 }} onClick={() => { onClose?.(); useAppStore.getState().navigate({ view: 'plugins' }) }}>
+        Open Plugin Manager…
+      </button>
     </div>
   )
 }
@@ -1173,45 +1175,28 @@ export function GnosNavButton() {
 // ─────────────────────────────────────────────────────────────────────────────
 function SideNavSearch({ library, notebooks, sketchbooks, flashcardDecks, onOpen }) {
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState([])
+  const [showAllFor, setShowAllFor] = useState(null)
   const inputRef = useRef(null)
+  const { hits: textHits, searching } = useNoteTextSearch(notebooks, query)
 
-  const fmtLabel = (item) => {
-    if (item._isDeck)       return 'DECK'
-    if (item._isSketchbook) return 'SKETCH'
-    if (item._isNotebook)   return 'NOTE'
-    if (item.type === 'audio') return 'AUDIO'
-    const f = item.format?.toUpperCase()
-    return f === 'EPUB3' ? 'EPUB' : (f || 'TXT')
-  }
-
-  function handleChange(e) {
-    const q = e.target.value
-    setQuery(q)
-    if (!q.trim()) { setResults([]); return }
-    const lower = q.toLowerCase()
-    const all = [
-      ...(library || []),
-      ...(notebooks || []).map(n => ({ ...n, _isNotebook: true })),
-      ...(sketchbooks || []).map(s => ({ ...s, _isSketchbook: true })),
-      ...(flashcardDecks || []).map(d => ({ ...d, _isDeck: true })),
-    ]
-    setResults(
-      all.filter(item =>
-        item.title?.toLowerCase().includes(lower) ||
-        item.author?.toLowerCase().includes(lower) ||
-        // Decks also match on card content, so a term you remember from a card
-        // finds its deck
-        (item._isDeck && (item.cards || []).some(c =>
-          c.front?.toLowerCase().includes(lower) || c.back?.toLowerCase().includes(lower)))
-      ).slice(0, 8)
-    )
-  }
+  const lower = query.trim().toLowerCase()
+  const has = text => !!text?.toLowerCase().includes(lower)
+  const named = !lower ? [] : [
+    ...(library || []),
+    ...(notebooks || []).map(n => ({ ...n, _isNotebook: true })),
+    ...(sketchbooks || []).map(s => ({ ...s, _isSketchbook: true })),
+    ...(flashcardDecks || []).map(d => ({ ...d, _isDeck: true })),
+  ].filter(item => has(item.title) || has(item.author) || item.tags?.some(has) ||
+    // A term you remember from a card or a sketch finds the deck or sketch
+    (item._isSketchbook && has(item.ocrText)) ||
+    (item._isDeck && (item.cards || []).some(c => has(c.front) || has(c.back))))
+  const namedIds = new Set(named.map(i => i.id))
+  const all = [...named, ...(notebooks || []).filter(n => textHits.has(n.id) && !namedIds.has(n.id)).map(n => ({ ...n, _isNotebook: true }))]
+  const results = showAllFor === lower ? all : all.slice(0, 8)
 
   function handleSelect(item) {
     onOpen(item)
     setQuery('')
-    setResults([])
   }
 
   return (
@@ -1223,16 +1208,17 @@ function SideNavSearch({ library, notebooks, sketchbooks, flashcardDecks, onOpen
           className="sidenav-search-input"
           placeholder="Search library…"
           value={query}
-          onChange={handleChange}
+          onChange={e => setQuery(e.target.value)}
           onKeyDown={e => {
-            if (e.key === 'Escape') { setQuery(''); setResults([]) }
+            // Esc clears the search first; with nothing typed it closes the sidebar.
+            if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); setQuery('') }
             if (e.key === 'Enter' && results.length > 0) handleSelect(results[0])
           }}
         />
         {query && (
           <button
             style={{ background: 'none', border: 'none', color: 'var(--textDim)', cursor: 'pointer', padding: '0 2px', fontSize: 14, lineHeight: 1 }}
-            onClick={() => { setQuery(''); setResults([]); inputRef.current?.focus() }}
+            onClick={() => { setQuery(''); inputRef.current?.focus() }}
           >×</button>
         )}
       </div>
@@ -1241,15 +1227,21 @@ function SideNavSearch({ library, notebooks, sketchbooks, flashcardDecks, onOpen
           {results.map(item => (
             <button key={item.id} className="sidenav-search-result" onClick={() => handleSelect(item)}>
               <MiniCover item={item} />
-              <span className="sidenav-search-result-title">{item.title}</span>
+              <span className="sidenav-search-result-title">
+                {item.title}
+                {textHits.has(item.id) && <span className="sidenav-search-result-snippet">{textHits.get(item.id)}</span>}
+              </span>
               <span className="sidenav-search-result-badge">{fmtLabel(item)}</span>
             </button>
           ))}
+          {results.length < all.length && (
+            <button className="sidenav-search-more" onClick={() => setShowAllFor(lower)}>Show all {all.length} results</button>
+          )}
         </div>
       )}
-      {query && results.length === 0 && (
+      {lower && results.length === 0 && (
         <div className="sidenav-search-results">
-          <div className="sidenav-search-empty">No results for "{query}"</div>
+          <div className="sidenav-search-empty">{searching ? 'Searching your notes…' : `No results for “${query.trim()}”`}</div>
         </div>
       )}
     </div>
@@ -1258,13 +1250,15 @@ function SideNavSearch({ library, notebooks, sketchbooks, flashcardDecks, onOpen
 
 
 // ── Inline edit modal for sidebar items ──────────────────────────────────────
-function SideEditModal({ item, isNb, isSb, isAudio, colors, onClose, onSave }) {
+function SideEditModal({ item, isNb, isSb, isDeck, isAudio, colors, onClose, onSave }) {
+  useEscape(true, onClose)
+  const isBookLike = !isNb && !isSb && !isDeck
   const [title, setTitle] = useState(item.title || '')
   const [author, setAuthor] = useState(item.author || '')
-  const [color, setColor] = useState(item.coverColor || colors[0])
+  const [color, setColor] = useState((isDeck ? item.color : item.coverColor) || colors[0])
   const [coverDataUrl, setCoverDataUrl] = useState(item.coverDataUrl || null)
   const coverInputRef = useRef(null)
-  const heading = isNb ? 'Edit Notebook' : isSb ? 'Edit Sketchbook' : isAudio ? 'Edit Audiobook' : 'Edit Book'
+  const heading = isNb ? 'Edit Notebook' : isSb ? 'Edit Sketchbook' : isDeck ? 'Edit Deck' : isAudio ? 'Edit Audiobook' : 'Edit Book'
 
   function handleCoverFile(e) {
     const file = e.target.files?.[0]
@@ -1288,15 +1282,15 @@ function SideEditModal({ item, isNb, isSb, isAudio, colors, onClose, onSave }) {
           <input value={title} onChange={e => setTitle(e.target.value)}
             style={{ width:'100%',background:'var(--bg)',border:'1px solid var(--border)',color:'var(--text)',borderRadius:7,padding:'7px 10px',fontSize:13,outline:'none',boxSizing:'border-box' }} />
         </div>
-        {(isAudio || (!isNb && !isSb)) && (
+        {isBookLike && (
           <div style={{ marginBottom:12 }}>
             <div style={{ display:'flex',alignItems:'center',gap:5,fontSize:11,color:'var(--text)',marginBottom:4,fontWeight:600,textTransform:'uppercase',letterSpacing:'0.06em' }}><User size={11} strokeWidth={1.4} />Author</div>
             <input value={author} onChange={e => setAuthor(e.target.value)}
               style={{ width:'100%',background:'var(--bg)',border:'1px solid var(--border)',color:'var(--text)',borderRadius:7,padding:'7px 10px',fontSize:13,outline:'none',boxSizing:'border-box' }} />
           </div>
         )}
-        {/* Cover image upload */}
-        <div style={{ marginBottom:12 }}>
+        {/* Cover image upload — decks only have a colour */}
+        {!isDeck && <div style={{ marginBottom:12 }}>
           <div style={{ display:'flex',alignItems:'center',gap:5,fontSize:11,color:'var(--text)',marginBottom:8,fontWeight:600,textTransform:'uppercase',letterSpacing:'0.06em' }}><ImagePlus size={11} strokeWidth={1.4} />Cover Image</div>
           <div style={{ display:'flex', alignItems:'center', gap:10 }}>
             {coverDataUrl && (
@@ -1316,8 +1310,8 @@ function SideEditModal({ item, isNb, isSb, isAudio, colors, onClose, onSave }) {
             </div>
           </div>
           <input ref={coverInputRef} type="file" accept="image/*" style={{ display:'none' }} onChange={handleCoverFile} />
-        </div>
-        {(isNb || isSb) && (
+        </div>}
+        {!isBookLike && (
           <div style={{ marginBottom:20 }}>
             <div style={{ display:'flex',alignItems:'center',gap:5,fontSize:11,color:'var(--text)',marginBottom:8,fontWeight:600,textTransform:'uppercase',letterSpacing:'0.06em' }}><Palette size={11} strokeWidth={1.4} />Cover Color</div>
             <div style={{ display:'flex',gap:8,flexWrap:'wrap' }}>
@@ -1334,8 +1328,14 @@ function SideEditModal({ item, isNb, isSb, isAudio, colors, onClose, onSave }) {
         <div style={{ display:'flex',gap:8,justifyContent:'flex-end' }}>
           <button onClick={onClose} style={{ background:'none',border:'1px solid var(--border)',color:'var(--textDim)',borderRadius:7,padding:'7px 16px',fontSize:13,cursor:'pointer' }}>Cancel</button>
           <button onClick={() => {
-            const changes = { title: title.trim() || item.title, coverColor: color, coverDataUrl: coverDataUrl ?? null }
-            if (isAudio || (!isNb && !isSb)) changes.author = author.trim()
+            const changes = { title: title.trim() || item.title }
+            if (isDeck) changes.color = color
+            else {
+              changes.coverDataUrl = coverDataUrl ?? null
+              // Books have no colour picker here, so don't give them one unasked.
+              if (isBookLike) changes.author = author.trim()
+              else changes.coverColor = color
+            }
             onSave(changes)
           }}
             style={{ background:'var(--accent)',border:'none',color:'var(--bg)',borderRadius:7,padding:'7px 16px',fontSize:13,cursor:'pointer',fontWeight:600 }}>Save</button>
@@ -1358,11 +1358,7 @@ function CollectionEditModal({ col, onClose, onSave }) {
   const [color, setColor] = useState(col.color || '')
   const nameRef = useRef()
   useEffect(() => { nameRef.current?.focus() }, [])
-  useEffect(() => {
-    const h = e => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', h)
-    return () => window.removeEventListener('keydown', h)
-  }, [onClose])
+  useEscape(true, onClose)
   return createPortal(
     <div style={{ position:'fixed',inset:0,background:'rgba(0,0,0,0.55)',zIndex:20000,display:'flex',alignItems:'center',justifyContent:'center' }}
       onClick={onClose}>
@@ -1431,6 +1427,7 @@ function CollectionEditModal({ col, onClose, onSave }) {
 
 export default function SideNav({ isSplitPane = false }) {
   const isMobile            = useIsMobile()
+  const titlebarLayout = useAppStore(s => s.titlebarLayout)
   const paneTabId           = useContext(PaneContext)
   const setTabSideNavOpen   = useAppStore(s => s.setTabSideNavOpen)
   const globalSideNavOpen   = useAppStore(s => s.sideNavOpen)
@@ -1461,8 +1458,6 @@ export default function SideNav({ isSplitPane = false }) {
   const collections           = useAppStore(s => s.collections)
   const activeCollectionId    = useAppStore(s => s.activeCollectionId)
   const setActiveCollectionId = useAppStore(s => s.setActiveCollectionId)
-  const setActiveNotebook   = useAppStore(s => s.setActiveNotebook)
-  const addNotebook         = useAppStore(s => s.addNotebook)
   const openNewTab          = useAppStore(s => s.openNewTab)
   const updateTab           = useAppStore(s => s.updateTab)
   const navigate            = useAppStore(s => s.navigate)
@@ -1588,8 +1583,6 @@ export default function SideNav({ isSplitPane = false }) {
     }
   }, [reorderTabs])
 
-  const fileInputRef  = useRef(null)
-  const audioInputRef = useRef(null)
 
   // Escape key closes sidebar
   useEffect(() => {
@@ -1745,18 +1738,11 @@ export default function SideNav({ isSplitPane = false }) {
   }
 
   // File import — fire custom events so LibraryView can handle them
-  function handleBookFiles(e) {
-    const files = Array.from(e.target.files || [])
-    if (!files.length) return
-    window.dispatchEvent(new CustomEvent('gnos:import-books', { detail: { files } }))
-    e.target.value = ''; closeSideNav()
-  }
-  function handleAudioFiles(e) {
-    const files = Array.from(e.target.files || [])
-    if (!files.length) return
-    window.dispatchEvent(new CustomEvent('gnos:import-audio', { detail: { files } }))
-    e.target.value = ''; closeSideNav()
-  }
+
+  // Home, Search and Add already sit in the title bar. The sidebar's own copies
+  // only show where the title bar can't offer them: on mobile, in zen mode (see
+  // .in-toolbar in the CSS), or when Add was taken off the toolbar.
+  const inToolbar = id => (isMobile || isSplitPane || titlebarLayout?.tray?.includes(id)) ? '' : ' in-toolbar'
 
   // Top tab strip is permanently hidden — tabs always dock in the sidebar (Zen-style)
   const showTabs = true
@@ -2057,6 +2043,7 @@ export default function SideNav({ isSplitPane = false }) {
         .sidenav-divider { height: 1px; background: var(--borderSubtle); margin: 5px 12px; }
 
         /* ── Footer row ──────────────────────────────────────────────────── */
+        body:not(.zen-active) .in-toolbar { display: none !important; }
         .sidenav-footer {
           flex-shrink: 0; height: 48px;
           display: flex; align-items: center; justify-content: space-between;
@@ -2082,9 +2069,6 @@ export default function SideNav({ isSplitPane = false }) {
         .sidenav-close-btn { display: flex; }
       `}</style>
 
-      {/* Hidden file inputs */}
-      <input ref={fileInputRef}  type="file" accept=".epub,.pdf" multiple style={{ display: 'none' }} onChange={handleBookFiles} />
-      <input ref={audioInputRef} type="file" accept="audio/*"   multiple style={{ display: 'none' }} onChange={handleAudioFiles} />
 
       {/* Backdrop — only for split-pane float. The main sidebar is now flush +
           pushes content (Arc/Dia-style), so nothing to dim. In zen mode it
@@ -2103,7 +2087,7 @@ export default function SideNav({ isSplitPane = false }) {
             no longer carries its own top strip. */}
 
         {/* Header */}
-        <div className="sidenav-header">
+        <div className={`sidenav-header${inToolbar('home')}`}>
           <button
             className="sidenav-logo sidenav-logo-btn"
             onClick={() => { if (paneTabId) { updateTab(paneTabId, { view: 'library', activeLibTab: 'library' }); setView('library'); setActiveLibTab('library') } else { navigate({ view: 'library', activeLibTab: 'library' }) } closeSideNav() }}
@@ -2122,13 +2106,15 @@ export default function SideNav({ isSplitPane = false }) {
         <div className="sidenav-scroll">
 
           {/* Library search */}
-          <SideNavSearch
-            library={library}
-            notebooks={notebooks}
-            sketchbooks={sketchbooks}
-            flashcardDecks={flashcardDecks}
-            onOpen={item => { openItem(item) }}
-          />
+          <div className={inToolbar('search')}>
+            <SideNavSearch
+              library={library}
+              notebooks={notebooks}
+              sketchbooks={sketchbooks}
+              flashcardDecks={flashcardDecks}
+              onOpen={item => { openItem(item) }}
+            />
+          </div>
 
           {/* Library Navigation */}
           <div className="sidenav-section">
@@ -2268,8 +2254,7 @@ export default function SideNav({ isSplitPane = false }) {
                         collections, itemId: item.id,
                         onCreateNew: id => {
                           const s = useAppStore.getState()
-                          const newCol = { id: makeId('col'), name: 'New Collection', items: [id], color: '' }
-                          s.addCollection(newCol); s.addToCollection(newCol.id, id); s.persistCollections()
+                          createCollection({ items: [id] })
                           s.setActiveLibTab('collections'); s.setView('library')
                           if (activeTabId) s.updateTab(activeTabId, { view: 'library', activeLibTab: 'collections' })
                           setSideNavMenu(null)
@@ -2281,31 +2266,17 @@ export default function SideNav({ isSplitPane = false }) {
                       setEditSideItem(item)
                       setSideNavMenu(null)
                     }
-                    const items2 = isNb
-                      ? [ { label:'Edit', icon:ICON_EDIT_ITEM, action: editAction },
-                          { label:'Open in New Tab', icon:ICON_NEWTAB, action:()=>openItemInNewTab(item) },
-                          { label:'Open Here', icon:ICON_BOOK, action:()=>openItemInCurrentTab(item) },
-                          ...colSub,
-                          { label:'Delete', icon:ICON_TRASH, danger:true, action: async ()=>{ const { moveToTrash } = await import('@/lib/storage'); await moveToTrash('notebook', item.id, item.title); useAppStore.getState().removeNotebook?.(item.id); useAppStore.getState().persistNotebooks?.() } } ]
-                      : isSb
-                      ? [ { label:'Edit', icon:ICON_EDIT_ITEM, action: editAction },
-                          { label:'Open in New Tab', icon:ICON_NEWTAB, action:()=>openItemInNewTab(item) },
-                          { label:'Open Here', icon:ICON_BOOK, action:()=>openItemInCurrentTab(item) },
-                          ...colSub,
-                          { label:'Delete', icon:ICON_TRASH, danger:true, action: async ()=>{ const { moveToTrash } = await import('@/lib/storage'); await moveToTrash('sketchbook', item.id, item.title); useAppStore.getState().removeSketchbook?.(item.id); useAppStore.getState().persistSketchbooks?.() } } ]
-                      : isAudio
-                      ? [ { label:'Edit', icon:ICON_EDIT_ITEM, action: editAction },
-                          { label:'Open in New Tab', icon:ICON_NEWTAB, action:()=>openItemInNewTab(item) },
-                          { label:'Open Here', icon:ICON_BOOK, action:()=>openItemInCurrentTab(item) },
-                          ...colSub,
-                          { label:'Delete', icon:ICON_TRASH, danger:true, action: async ()=>{ const { moveToTrash } = await import('@/lib/storage'); await moveToTrash('audio', item.id, item.title, item); useAppStore.getState().removeBook?.(item.id) } } ]
-                      : [ { label:'Edit', icon:ICON_EDIT_ITEM, action: editAction },
-                          { label:'Open in New Tab', icon:ICON_NEWTAB, action:()=>openItemInNewTab(item) },
-                          { label:'Open Here', icon:ICON_BOOK, action:()=>openItemInCurrentTab(item) },
-                          { label:'Search title', icon:ICON_SEARCH, action:()=>window.open(`https://www.google.com/search?q=${encodeURIComponent(item.title)}`,'_blank') },
-                          { label:'Search author', icon:ICON_SEARCH, action:()=>window.open(`https://www.google.com/search?q=${encodeURIComponent(item.author||item.title+' author')}`,'_blank') },
-                          ...colSub,
-                          { label:'Delete', icon:ICON_TRASH, danger:true, action: async ()=>{ const { moveToTrash } = await import('@/lib/storage'); await moveToTrash('book', item.id, item.title, item); useAppStore.getState().removeBook?.(item.id) } } ]
+                    const isBook = !isNb && !isSb && !isAudio && !item._isDeck
+                    const webSearch = text => () => window.open(`https://www.google.com/search?q=${encodeURIComponent(text)}`, '_blank')
+                    const items2 = [
+                      { label:'Edit', icon:ICON_EDIT_ITEM, action: editAction },
+                      { label:'Open in New Tab', icon:ICON_NEWTAB, action:()=>openItemInNewTab(item) },
+                      { label:'Open Here', icon:ICON_BOOK, action:()=>openItemInCurrentTab(item) },
+                      ...(isBook ? [{ label:'Search title', icon:ICON_SEARCH, action: webSearch(item.title) }] : []),
+                      ...(isBook && item.author ? [{ label:'Search author', icon:ICON_SEARCH, action: webSearch(item.author) }] : []),
+                      ...colSub,
+                      { label:'Delete', icon:ICON_TRASH, danger:true, action: () => deleteItems([item.id]) },
+                    ]
                     setSideNavMenu({ x: e.clientX, y: e.clientY, items: items2 })
                   }} />)}
                 </div>
@@ -2423,7 +2394,7 @@ export default function SideNav({ isSplitPane = false }) {
                             setEditColModal({ id: col.id, name: col.name, color: col.color || '', emoji: col.emoji || '', icon: col.icon || '' })
                           }},
                           ...moveItems,
-                          { label: 'Delete', icon: ICON_TRASH, danger: true, action: () => { useAppStore.getState().removeCollection(col.id); useAppStore.getState().persistCollections() } },
+                          { label: 'Delete', icon: ICON_TRASH, danger: true, action: () => deleteCollection(col.id) },
                         ]})
                       }}
                     >
@@ -2614,50 +2585,17 @@ export default function SideNav({ isSplitPane = false }) {
             <SettingsIcon />
           </button>
 
-          <div style={{ position: 'relative' }}>
+          <div className={inToolbar('add')} style={{ position: 'relative' }}>
             {addOpen && (
               <AddPopup
                 variant="up"
                 onClose={() => setAddOpen(false)}
-                onAddBook={() => fileInputRef.current?.click()}
-                onAddAudio={() => audioInputRef.current?.click()}
-                onNewNotebook={() => {
-                  const s = useAppStore.getState()
-                  const nb = { id: makeId('nb'), title: 'Untitled Note', wordCount: 0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
-                  addNotebook(nb); s.persistNotebooks()
-                  if (s.activeCollectionId) { s.addToCollection(s.activeCollectionId, nb.id); s.persistCollections() }
-                  setActiveNotebook(nb); setView('notebook')
-                  closeSideNav()
-                }}
-                onNewSketchbook={() => {
-                  const s = useAppStore.getState()
-                  const COLORS = ['#2d1b69','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#6b3fa0','#2e7d32']
-                  const sb = { id: makeId('sb'), title: 'Untitled Sketch', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), coverColor: COLORS[Math.floor((s.sketchbooks?.length || 0) % COLORS.length)] }
-                  s.addSketchbook?.(sb); s.persistSketchbooks?.()
-                  if (s.activeCollectionId) { s.addToCollection(s.activeCollectionId, sb.id); s.persistCollections() }
-                  s.setActiveSketchbook?.(sb)
-                  setView('sketchbook'); closeSideNav()
-                  useAppStore.setState({ pendingRename: { type: 'sketchbook', item: sb } })
-                }}
-                onNewFlashcardDeck={() => {
-                  const s = useAppStore.getState()
-                  const COLORS = ['#6b3fa0','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#2e7d32','#c0392b']
-                  const deck = { id: makeId('deck'), title: 'Untitled Deck', cards: [], color: COLORS[Math.floor((s.flashcardDecks?.length || 0) % COLORS.length)], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
-                  s.addDeck?.(deck); s.persistFlashcardDecks?.()
-                  if (s.activeCollectionId) { s.addToCollection(s.activeCollectionId, deck.id); s.persistCollections() }
-                  s.setActiveFlashcardDeck?.(deck)
-                  setView('flashcard'); closeSideNav()
-                  useAppStore.setState({ pendingRename: { type: 'flashcard', item: deck } })
-                }}
-                onNewCollection={() => {
-                  const s = useAppStore.getState()
-                  const COLLECTION_COLORS = ['#388bfd', '#e05c7a', '#4a7c3f', '#e8922a', '#8250df', '#f0883e', '#56d4dd']
-                  const col = { id: makeId('col'), name: 'New Collection', items: [], color: COLLECTION_COLORS[(s.collections?.length || 0) % COLLECTION_COLORS.length], createdAt: new Date().toISOString() }
-                  s.addCollection(col); s.persistCollections()
-                  s.setActiveLibTab('collections')
-                  setView('library')
-                  closeSideNav()
-                }}
+                onAddBook={() => { closeSideNav(); runLibraryCommand('import-books') }}
+                onAddAudio={() => { closeSideNav(); runLibraryCommand('import-audio') }}
+                onNewNotebook={() => { closeSideNav(); createNotebook() }}
+                onNewSketchbook={() => { closeSideNav(); startNewItem('sketchbook') }}
+                onNewFlashcardDeck={() => { closeSideNav(); startNewItem('flashcard') }}
+                onNewCollection={() => { closeSideNav(); createCollection({ show: true }) }}
               />
             )}
             <button
@@ -2703,12 +2641,13 @@ export default function SideNav({ isSplitPane = false }) {
         const isSb = item._isSketchbook
         const isAudio = item.type === 'audio'
         const COLORS = ['#2d1b69','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#6b3fa0','#0f4c75']
-        return <SideEditModal item={item} isNb={isNb} isSb={isSb} isAudio={isAudio} colors={COLORS}
+        return <SideEditModal item={item} isNb={isNb} isSb={isSb} isDeck={item._isDeck} isAudio={isAudio} colors={COLORS}
           onClose={() => setEditSideItem(null)}
           onSave={async (changes) => {
             const s = useAppStore.getState()
             if (isNb) { s.updateNotebook(item.id, changes); await s.persistNotebooks() }
             else if (isSb) { s.updateSketchbook(item.id, changes); await s.persistSketchbooks() }
+            else if (item._isDeck) { s.updateDeck(item.id, changes); await s.persistFlashcardDecks() }
             else { s.updateBook(item.id, changes); await s.persistLibrary() }
             setEditSideItem(null)
           }} />

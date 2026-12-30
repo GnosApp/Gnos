@@ -7,6 +7,9 @@
  *     const [v] = useState(() => window.matchMedia('(pointer: coarse)').matches)
  *     return v
  *   }
+ *
+ * and drop the 759px cap from the two mobile @media blocks in global.css, so
+ * tablets get the mobile styles along with the mobile bar.
  */
 export function useIsMobile() {
   return false

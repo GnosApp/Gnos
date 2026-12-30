@@ -1,5 +1,6 @@
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useState, useRef, useCallback, lazy, Suspense } from 'react'
+import ViewErrorBoundary from '@/components/ui/ViewErrorBoundary'
 import useAppStore, { defaultTitlebarLayout } from '@/store/useAppStore'
 import { useIsMobile } from '@/lib/useIsMobile'
 import { onOpenUrl } from '@tauri-apps/plugin-deep-link'
@@ -11,10 +12,15 @@ import { relaunch } from '@tauri-apps/plugin-process'
 import { PaneContext, PaneChromeContext } from '@/lib/PaneContext'
 import pluginHost from '@/lib/PluginHost'
 import { loadPlugins } from '@/lib/loadPlugins'
-import LibraryView, { SearchDropdown, EditItemModal } from '@/views/LibraryView'
+import LibraryView, { SearchDropdown, handleSearchKeys, EditItemModal } from '@/views/LibraryView'
 import { AddPopup } from '@/components/AddPopup'
+import { runLibraryCommand } from '@/lib/libraryCommand'
+import ConfirmDialog from '@/components/ui/ConfirmDialog'
+import Toast from '@/components/ui/Toast'
 import { ContextMenu } from '@/components/ContextMenu'
-import { makeId, generateCoverColor } from '@/lib/utils'
+import { coverBackground } from '@/lib/utils'
+import { useEscape } from '@/lib/useEscape'
+import { createNotebook, startNewItem, finishNewItem, createCollection } from '@/lib/createItems'
 import ReaderView      from '@/views/ReaderView'
 import AudioPlayerView from '@/views/AudioPlayerView'
 import PdfView         from '@/views/PdfView'
@@ -130,16 +136,8 @@ function TabPane({ tabId, isActive, isLastActive, isSplit, grow = 1, onFocus, on
           display: (isSplit || isActive) ? 'flex' : 'none',
           flexDirection: 'column',
         }}>
-        {/* Split panes get NO sidebar of their own — tried a per-pane sidebar
-            (session 9) but that meant two separate popup sidebars could be
-            open at once, one per pane, which is exactly what the user does
-            NOT want. There is exactly ONE sidebar for the whole app, split
-            or not — it now renders once at the content-frame level (outside
-            both panes, see the .gnos-content-frame area below) and pushes
-            the whole split view over when open, the same way it already
-            pushed the single-pane view. Don't reintroduce a per-pane
-            SideNav/GnosNavButton here. */}
-        {!isSplit && <SideNav isSplitPane={false} />}
+        {/* No SideNav here: there is exactly ONE for the whole app, rendered
+            next to .gnos-content-frame below, split or not. */}
         {/* Per-pane header (split only) — carries this pane's own title + its
             per-view actions (quick-access + save), so the global header stays
             clean and just reflects the active tab. */}
@@ -172,7 +170,10 @@ function TabPane({ tabId, isActive, isLastActive, isSplit, grow = 1, onFocus, on
             </div>
           </div>
         )}
-        <ViewPanel view={tab.view} />
+        <ViewErrorBoundary resetKey={`${tab.view}:${(tab.activeNotebook || tab.activeBook || tab.activeSketchbook || tab.activeFlashcardDeck || tab.activeAudioBook)?.id || ''}`}
+          onBack={() => useAppStore.getState().updateTab(tabId, { view: 'library' })}>
+          <ViewPanel view={tab.view} />
+        </ViewErrorBoundary>
       </div>
      </PaneChromeContext.Provider>
     </PaneContext.Provider>
@@ -797,29 +798,27 @@ function tabCardPreview(tab, { notebooks = [], sketchbooks = [], library = [] } 
       <img src={src} alt="" draggable="false" loading="lazy" decoding="async" />
     </div>
   )
-  const titleBlock = (title, c1, c2) => (
+  const titleBlock = (title, background) => (
     <div className="gnos-tab-overview-cover gnos-tab-overview-cover-gen"
-      style={{ background: `linear-gradient(135deg, ${c1}, ${c2})` }}>
+      style={{ background }}>
       <span>{title}</span>
     </div>
   )
   if ((tab.view === 'reader' || tab.view === 'pdf') && tab.activeBook) {
     const b = library.find(x => x.id === tab.activeBook.id) || tab.activeBook
     if (b.coverDataUrl) return coverImg(b.coverDataUrl)
-    const [c1, c2] = generateCoverColor(b.title || '')
-    return titleBlock(b.title, c1, c2)
+    return titleBlock(b.title, coverBackground(b))
   }
   if (tab.view === 'audio-player' && tab.activeAudioBook) {
     const b = library.find(x => x.id === tab.activeAudioBook.id) || tab.activeAudioBook
     if (b.coverDataUrl) return coverImg(b.coverDataUrl)
-    const [c1, c2] = generateCoverColor(b.title || '')
-    return titleBlock(b.title, c1, c2)
+    return titleBlock(b.title, coverBackground(b))
   }
   if (tab.view === 'notebook' && tab.activeNotebook) {
     const nb = notebooks.find(x => x.id === tab.activeNotebook.id) || tab.activeNotebook
     if (nb.coverDataUrl) return coverImg(nb.coverDataUrl)
     const c = nb.coverColor || '#2d1b69'
-    return titleBlock(nb.title, c, c)
+    return titleBlock(nb.title, c)
   }
   if (tab.view === 'sketchbook' && tab.activeSketchbook) {
     const sb = sketchbooks.find(x => x.id === tab.activeSketchbook.id) || tab.activeSketchbook
@@ -1846,8 +1845,10 @@ function TitlebarSearch() {
   if (lastTabId !== activeTabId) { setLastTabId(activeTabId); setDropOpen(false) }
 
   const close = () => { setQuery(''); setFocused(false) }
+  const boxRef = useRef(null)
+  useEscape(dropOpen, () => setDropOpen(false))
   return (
-    <div className={`gnos-titlebar-search${focused ? ' focused' : ''}`}>
+    <div ref={boxRef} className={`gnos-titlebar-search${focused ? ' focused' : ''}`}>
       {/* Leading glyph slot — magnifier normally; save flash swaps in over it.
           #nb-save-icon must stay in the DOM: notebook/sketchbook saves target it by id. */}
       <span className="gnos-tbs-glyph">
@@ -1864,6 +1865,7 @@ function TitlebarSearch() {
         onChange={e => setQuery(e.target.value)}
         onFocus={() => setFocused(true)}
         onBlur={() => setTimeout(() => setFocused(false), 150)}
+        onKeyDown={e => handleSearchKeys(e, boxRef.current, close)}
       />
       {/* Per-view extras: count text and/or dropdown (e.g. reader chapters) */}
       {!focused && !query && titlebarMeta?.text && (
@@ -1887,7 +1889,8 @@ function TitlebarSearch() {
       )}
       {query && <span className="gnos-titlebar-search-x" onClick={close}><X size={11} strokeWidth={1.8} /></span>}
       {focused && query && (
-        <div style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0 }}>
+        // Keep focus in the field, or "Show all" would close the list.
+        <div style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0 }} onMouseDown={e => e.preventDefault()}>
           <SearchDropdown
             query={query}
             library={library}
@@ -1899,9 +1902,7 @@ function TitlebarSearch() {
             onOpenNotebook={nb => { navigate({ view: 'notebook', activeNotebook: nb }); close() }}
             onOpenSketchbook={sb => { navigate({ view: 'sketchbook', activeSketchbook: sb }); close() }}
             onOpenDeck={d => { navigate({ view: 'flashcard', activeFlashcardDeck: d }); close() }}
-            onOpenGraph={() => { openNewTab({ view: 'graph' }); close() }}
-            onOpenCalendar={() => { navigate({ view: 'calendar' }); close() }}
-            onOpenKanban={() => { navigate({ view: 'kanban' }); close() }}
+            onOpenPage={view => { view === 'graph' ? openNewTab({ view }) : navigate({ view }); close() }}
             onClose={close}
           />
         </div>
@@ -1913,14 +1914,6 @@ function TitlebarSearch() {
 // ── Titlebar add button — the library "+" living in the top row ──────────────
 function TitlebarAdd() {
   const [open, setOpen] = useState(false)
-  const navigate = useAppStore(s => s.navigate)
-
-  // Imports need the library view mounted — switch there, then hand off
-  const viaLibrary = (cmd) => {
-    const s = useAppStore.getState()
-    if (s.view !== 'library') s.navigate({ view: 'library', activeLibTab: 'library' })
-    setTimeout(() => window.dispatchEvent(new CustomEvent('gnos:lib-cmd', { detail: { cmd } })), 120)
-  }
 
   return (
     <div style={{ position: 'relative', flexShrink: 0, alignSelf: 'center' }} onMouseLeave={() => setOpen(false)}>
@@ -1931,43 +1924,12 @@ function TitlebarAdd() {
           <AddPopup
             variant="down"
             onClose={() => setOpen(false)}
-            onAddBook={() => viaLibrary('import-books')}
-            onAddAudio={() => viaLibrary('import-audio')}
-            onNewNotebook={() => {
-              const s = useAppStore.getState()
-              const nb = { id: makeId('nb'), title: 'Untitled', wordCount: 0, createdAt: new Date().toISOString() }
-              s.addNotebook(nb); s.persistNotebooks()
-              if (s.activeCollectionId) { s.addToCollection(s.activeCollectionId, nb.id); s.persistCollections() }
-              if (s.openOnCreate) navigate({ view: 'notebook', activeNotebook: nb })
-              else window.dispatchEvent(new CustomEvent('gnos:item-created', { detail: { id: nb.id } }))
-            }}
-            onNewSketchbook={() => {
-              const s = useAppStore.getState()
-              const COLORS = ['#2d1b69','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#6b3fa0','#2e7d32']
-              const sb = { id: makeId('sb'), title: 'Untitled Sketch', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), coverColor: COLORS[(s.sketchbooks?.length || 0) % COLORS.length] }
-              s.addSketchbook(sb); s.persistSketchbooks()
-              if (s.activeCollectionId) { s.addToCollection(s.activeCollectionId, sb.id); s.persistCollections() }
-              if (s.openOnCreate) navigate({ view: 'sketchbook', activeSketchbook: sb })
-              else window.dispatchEvent(new CustomEvent('gnos:item-created', { detail: { id: sb.id } }))
-              useAppStore.setState({ pendingRename: { type: 'sketchbook', item: sb } })
-            }}
-            onNewFlashcardDeck={() => {
-              const s = useAppStore.getState()
-              const COLORS = ['#6b3fa0','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#2e7d32','#c0392b']
-              const deck = { id: makeId('deck'), title: 'Untitled Deck', cards: [], color: COLORS[(s.flashcardDecks?.length || 0) % COLORS.length], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
-              s.addDeck(deck); s.persistFlashcardDecks()
-              if (s.activeCollectionId) { s.addToCollection(s.activeCollectionId, deck.id); s.persistCollections() }
-              if (s.openOnCreate) navigate({ view: 'flashcard', activeFlashcardDeck: deck })
-              else window.dispatchEvent(new CustomEvent('gnos:item-created', { detail: { id: deck.id } }))
-              useAppStore.setState({ pendingRename: { type: 'flashcard', item: deck } })
-            }}
-            onNewCollection={() => {
-              const s = useAppStore.getState()
-              const COLLECTION_COLORS = ['#388bfd', '#e05c7a', '#4a7c3f', '#e8922a', '#8250df', '#f0883e', '#56d4dd']
-              const col = { id: makeId('col'), name: 'New Collection', items: [], color: COLLECTION_COLORS[(s.collections?.length || 0) % COLLECTION_COLORS.length], createdAt: new Date().toISOString() }
-              s.addCollection(col); s.persistCollections()
-              navigate({ view: 'library', activeLibTab: 'collections' })
-            }}
+            onAddBook={() => runLibraryCommand('import-books')}
+            onAddAudio={() => runLibraryCommand('import-audio')}
+            onNewNotebook={() => createNotebook()}
+            onNewSketchbook={() => startNewItem('sketchbook')}
+            onNewFlashcardDeck={() => startNewItem('flashcard')}
+            onNewCollection={() => createCollection({ show: true })}
           />
       )}
     </div>
@@ -2316,7 +2278,7 @@ const CUSTOMIZE_CSS = `
   }
   .ct-btn:hover { color: var(--text); border-color: var(--border); }
   .ct-btn-primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
-  .ct-btn-primary:hover { color: #fff; filter: brightness(1.08); }
+  .ct-btn-primary:hover { color: var(--onAccent, #fff); filter: brightness(1.08); }
   .ct2-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
   .ct2-chip {
     display: inline-flex; align-items: center; gap: 6px;
@@ -2387,20 +2349,9 @@ export default function App() {
   const goForward     = useAppStore(s => s.goForward)
   const sidebarPinned = useAppStore(s => s.sidebarPinned)
 
-  // Rename-on-create prompt for a freshly-made sketchbook/deck — lives here,
-  // not in LibraryView, because creating one navigates straight into its own
-  // view (setView('sketchbook'/'flashcard') fires in the same click handler
-  // that sets pendingRename) and unmounts LibraryView before its own
-  // pendingRename-consuming effect ever got a chance to run. App itself is
-  // always mounted regardless of `view`, so the prompt survives the
-  // navigation. See pendingRename in useAppStore.js for the one-shot shape.
-  const [renamePrompt, setRenamePrompt] = useState(null) // { type, item } | null
-  const pendingRename = useAppStore(s => s.pendingRename)
-  useEffect(() => {
-    if (!pendingRename) return
-    setRenamePrompt(pendingRename)
-    useAppStore.setState({ pendingRename: null })
-  }, [pendingRename])
+  // Name dialog for a new sketch or deck. Lives here because App stays mounted
+  // whichever view the Add menu was used from.
+  const pendingNewItem = useAppStore(s => s.pendingNewItem)
 
   const [splitDir,        setSplitDir]        = useState(null)
   const [splitRatio,      setSplitRatio]      = useState(0.5)
@@ -2455,6 +2406,10 @@ export default function App() {
   // macOS window keyboard shortcuts
   useEffect(() => {
     const onKeyDown = async (e) => {
+      // ⌘ on a Mac, Ctrl elsewhere.
+      const isMac = navigator.platform.startsWith('Mac')
+      const mod = isMac ? e.metaKey : e.ctrlKey
+      const otherMod = isMac ? e.ctrlKey : e.metaKey
       const win = tauriWinRef.current
       // Cmd+R — Reload the library from disk. Matches the browser/Finder
       // muscle memory for "refresh", and is the manual escape hatch for the
@@ -2468,32 +2423,32 @@ export default function App() {
         return
       }
       // Cmd+\ — Toggle sidebar
-      if (e.metaKey && e.key === '\\') {
+      if (mod && e.key === '\\') {
         e.preventDefault()
         useAppStore.getState().toggleSideNav()
         return
       }
       // Cmd+Shift+F — Toggle zen mode
-      if (e.metaKey && e.shiftKey && e.code === 'KeyF') {
+      if (mod && e.shiftKey && e.code === 'KeyF') {
         e.preventDefault()
         setZenMode(z => !z)
         return
       }
       // Cmd+T — New tab
-      if (e.metaKey && !e.shiftKey && !e.ctrlKey && !e.altKey && e.key === 't') {
+      if (mod && !e.shiftKey && !otherMod && !e.altKey && e.key === 't') {
         e.preventDefault()
         useAppStore.getState().openNewTab({ view: 'library', activeLibTab: 'library' })
         return
       }
       // Cmd+W — Close current tab
-      if (e.metaKey && !e.shiftKey && !e.ctrlKey && !e.altKey && e.key === 'w') {
+      if (mod && !e.shiftKey && !otherMod && !e.altKey && e.key === 'w') {
         e.preventDefault()
         const s = useAppStore.getState()
         if (s.tabs.length > 1) s.closeTab(s.activeTabId)
         return
       }
       // Cmd+Shift+] — Next tab
-      if (e.metaKey && e.shiftKey && !e.ctrlKey && e.key === ']') {
+      if (mod && e.shiftKey && !otherMod && e.code === 'BracketRight') {
         e.preventDefault()
         const s = useAppStore.getState()
         const idx = s.tabs.findIndex(t => t.id === s.activeTabId)
@@ -2502,7 +2457,7 @@ export default function App() {
         return
       }
       // Cmd+Shift+[ — Previous tab
-      if (e.metaKey && e.shiftKey && !e.ctrlKey && e.key === '[') {
+      if (mod && e.shiftKey && !otherMod && e.code === 'BracketLeft') {
         e.preventDefault()
         const s = useAppStore.getState()
         const idx = s.tabs.findIndex(t => t.id === s.activeTabId)
@@ -2511,7 +2466,7 @@ export default function App() {
         return
       }
       // Cmd+1…9 — Switch to tab N
-      if (e.metaKey && !e.shiftKey && !e.ctrlKey && !e.altKey && e.key >= '1' && e.key <= '9') {
+      if (mod && !e.shiftKey && !otherMod && !e.altKey && e.key >= '1' && e.key <= '9') {
         e.preventDefault()
         const s = useAppStore.getState()
         const tab = s.tabs[parseInt(e.key) - 1]
@@ -2527,7 +2482,7 @@ export default function App() {
       // no text-input focus guard — none of the other shortcuts here needed
       // one, they're all Cmd-based and Cmd+letter never types a character).
       // P has no such collision, keyboard or otherwise.
-      if (e.metaKey && e.altKey && !e.shiftKey && !e.ctrlKey && e.code === 'KeyP') {
+      if (mod && e.altKey && !e.shiftKey && !otherMod && e.code === 'KeyP') {
         e.preventDefault()
         const s = useAppStore.getState()
         const isCurrentlySplit = splitDir !== null && splitPanes.length === 2
@@ -2540,7 +2495,7 @@ export default function App() {
         return
       }
       // 2.5 — Cmd+Shift+Left/Right: focus the other split pane
-      if (e.metaKey && e.shiftKey && !e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && splitDir !== null && splitPanes.length === 2) {
+      if (mod && e.shiftKey && !otherMod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && splitDir !== null && splitPanes.length === 2) {
         e.preventDefault()
         const s = useAppStore.getState()
         const otherPane = splitPanes.find(id => id !== s.activeTabId) || splitPanes[0]
@@ -2548,7 +2503,7 @@ export default function App() {
         return
       }
       // Cmd+Option+X — swap split pane sides
-      if (e.metaKey && e.altKey && !e.shiftKey && !e.ctrlKey && e.code === 'KeyX' && splitDir !== null && splitPanes.length === 2) {
+      if (mod && e.altKey && !e.shiftKey && !otherMod && e.code === 'KeyX' && splitDir !== null && splitPanes.length === 2) {
         e.preventDefault()
         setSplitPanes(p => [p[1], p[0]])
         return
@@ -2574,6 +2529,15 @@ export default function App() {
     const h = (e) => setZenMode(e.detail.enabled)
     window.addEventListener('gnos:zen-mode', h)
     return () => window.removeEventListener('gnos:zen-mode', h)
+  }, [])
+
+  // storage.js set aside a file it couldn't read rather than saving over it.
+  useEffect(() => {
+    const h = (e) => useAppStore.getState().showNotice({
+      message: `Gnos couldn’t read one of its files and started a new one. The original is kept in your archive’s “_internal” folder as “${e.detail.name}”.`, error: true,
+    }, 20000)
+    window.addEventListener('gnos:unreadable-file', h)
+    return () => window.removeEventListener('gnos:unreadable-file', h)
   }, [])
 
   // Drag-to-split from the sidebar Tabs list (SideNav.jsx) — enterSplit is
@@ -2604,6 +2568,11 @@ export default function App() {
     document.body.classList.toggle('zen-active', zenMode)
     return () => document.body.classList.remove('zen-active')
   }, [zenMode])
+  // On <body>, not the content frame: the sidebar sits outside that frame.
+  useEffect(() => {
+    document.body.classList.toggle('zen-peek-left', zenMode && zenPeekLeft)
+    return () => document.body.classList.remove('zen-peek-left')
+  }, [zenMode, zenPeekLeft])
 
   // Zen peek — reveal the sidenav (left edge) and the titlebar (top edge) on hover
   useEffect(() => {
@@ -2769,9 +2738,13 @@ export default function App() {
       if (id === 'tab_audiobooks')  { store.setView('library'); store.setActiveLibTab('audiobooks') }
       if (id === 'tab_notebooks')   { store.setView('library'); store.setActiveLibTab('notebooks') }
       if (id === 'tab_collections') { store.setView('library'); store.setActiveLibTab('collections') }
-      if (id === 'import')          { store.setView('library'); store.setActiveLibTab('library') }
-      if (id === 'new_notebook')    { store.setView('library'); store.setActiveLibTab('notebooks') }
-      if (id === 'new_sketchbook')  { store.setView('library'); store.setActiveLibTab('collections') }
+      if (id === 'import')          runLibraryCommand('import-books')
+      if (id === 'import_audio')    runLibraryCommand('import-audio')
+      if (id === 'new_notebook')    createNotebook()
+      if (id === 'new_sketchbook')  startNewItem('sketchbook')
+      if (id === 'new_deck')        startNewItem('flashcard')
+      if (id === 'open_calendar')   store.navigate({ view: 'calendar' })
+      if (id === 'open_kanban')     store.navigate({ view: 'kanban' })
       if (id === 'profile_settings') {
         import('@tauri-apps/api/core').then(({ invoke }) => invoke('open_settings_window')).catch(err => console.warn('[App] settings window failed:', err))
       }
@@ -2786,6 +2759,7 @@ export default function App() {
         window.dispatchEvent(new CustomEvent('gnos:lib-cmd', { detail: { cmd: 'type-filter', value: id.slice(7) } }))
       }
       if (id === 'pdf_save' || id === 'pdf_export') {
+        if (store.view === 'notebook' && id === 'pdf_save') window.dispatchEvent(new CustomEvent('gnos:save-note'))
         if (store.view === 'pdf') window.dispatchEvent(new CustomEvent('gnos:pdf-cmd', { detail: { cmd: id === 'pdf_save' ? 'save' : 'export' } }))
       }
       if (id === 'page_settings') {
@@ -2798,6 +2772,8 @@ export default function App() {
         else import('@tauri-apps/api/core').then(({ invoke }) => invoke('open_settings_window')).catch(() => {})
       }
     })
+    // Settings ▸ Plugins lives in its own window; the manager opens in this one.
+    const unlistenPlugins = listen('gnos:open-plugin-manager', () => useAppStore.getState().navigate({ view: 'plugins' }))
     // Settings window persisted new prefs — re-apply them (or reload the archive)
     const unlistenPrefs = listen('gnos:prefs-updated', async () => {
       try {
@@ -2852,7 +2828,7 @@ export default function App() {
         } catch (err) { console.error('Failed to read file:', path, err) }
       }
     })
-    return () => { unlisten.then(fn => fn()); unlistenPrefs.then(fn => fn()); unlistenQuickNote.then(fn => fn()); unlistenFiles.then(fn => fn()); window.removeEventListener('resize', onResize); window.removeEventListener('focus', onFocus) }
+    return () => { unlisten.then(fn => fn()); unlistenPlugins.then(fn => fn()); unlistenPrefs.then(fn => fn()); unlistenQuickNote.then(fn => fn()); unlistenFiles.then(fn => fn()); window.removeEventListener('resize', onResize); window.removeEventListener('focus', onFocus) }
   }, [init])
 
   if (showLoading) {
@@ -3065,7 +3041,7 @@ export default function App() {
              view shifts over as one unit rather than the sidebar overlapping
              either pane. ── */}
       <div
-        className={`gnos-content-frame${(sideNavOpen || sidebarPinned) ? ' pushed pinned' : ''}${isSplit ? ' split' : ''}${zenMode && zenPeekLeft ? ' zen-force-nav' : ''}`}
+        className={`gnos-content-frame${(sideNavOpen || sidebarPinned) ? ' pushed pinned' : ''}${isSplit ? ' split' : ''}`}
       >
       {/* ── Content ────────────────────────────────────────────────────────── */}
       <div
@@ -3263,29 +3239,30 @@ export default function App() {
         </>
       )}
 
-      {renamePrompt && (
+      {pendingNewItem && (
         <EditItemModal
-          heading={renamePrompt.type === 'sketchbook' ? 'Edit Sketchbook' : 'Edit Flashcard Deck'}
-          item={renamePrompt.item}
-          fields={renamePrompt.type === 'sketchbook' ? ['image'] : ['color']}
-          onClose={() => setRenamePrompt(null)}
-          onSave={({ coverColor, ...changes }) => {
-            const s = useAppStore.getState()
-            if (renamePrompt.type === 'sketchbook') {
-              s.updateSketchbook(renamePrompt.item.id, changes)
-              s.persistSketchbooks?.().catch(() => {})
-            } else {
-              // Deck cover color lives in `deck.color`, unlike every other
-              // item type EditItemModal handles (`coverColor`) — translate
-              // on the way out (same as LibraryView's own editDeck save).
-              s.updateDeck(renamePrompt.item.id, { ...changes, ...(coverColor !== undefined ? { color: coverColor } : {}) })
-              s.persistFlashcardDecks?.().catch(() => {})
-            }
-            setRenamePrompt(null)
+          key={pendingNewItem.item.id}
+          heading={pendingNewItem.type === 'sketchbook' ? 'New Sketch' : 'New Deck'}
+          saveLabel="Create"
+          item={pendingNewItem.item}
+          fields={pendingNewItem.type === 'sketchbook' ? ['image'] : ['color']}
+          onClose={() => useAppStore.setState({ pendingNewItem: null })}
+          onSave={changes => {
+            useAppStore.setState({ pendingNewItem: null })
+            finishNewItem(pendingNewItem, changes)
           }}
         />
       )}
 
+      <ConfirmDialog />
+      <AppNotice />
     </div>
   )
+}
+
+function AppNotice() {
+  const notice = useAppStore(s => s.notice)
+  const dismiss = useAppStore(s => s.dismissNotice)
+  if (!notice) return null
+  return <Toast {...notice} onAction={notice.onAction && (() => { dismiss(); notice.onAction() })} />
 }

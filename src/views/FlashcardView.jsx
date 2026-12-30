@@ -14,6 +14,7 @@ import useAppStore from '@/store/useAppStore'
 import QuickAccess from '@/components/QuickAccess'
 import { PaneContext } from '@/lib/PaneContext'
 import { useIsMobile } from '@/lib/useIsMobile'
+import { cardCount, getDueCards, isBlankCard } from '@/lib/decks'
 import JSZip from 'jszip'
 import initSqlJs from 'sql.js/dist/sql-asm.js'
 import { Check, Keyboard, Layers, ListChecks, Pause, Play, Plus, Share, SquareArrowLeft, SquareArrowRight, X } from 'lucide-react'
@@ -133,7 +134,7 @@ const FLASHCARD_CSS = `
   .fc-rate-btn:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
   .fc-rate-btn.again { border-color: #f85149; color: #f85149; }
   .fc-rate-btn.again:hover { background: rgba(248,81,73,0.1); }
-  .fc-rate-btn.hard { border-color: #ff9800; color: #ff9800; }
+  .fc-rate-btn.hard { border-color: #ff9800; color: var(--dueText); }
   .fc-rate-btn.hard:hover { background: rgba(255,152,0,0.1); }
   .fc-rate-btn.good { border-color: #4caf50; color: #4caf50; }
   .fc-rate-btn.good:hover { background: rgba(76,175,80,0.1); }
@@ -201,7 +202,7 @@ const FLASHCARD_CSS = `
   .fc-type-input:disabled { opacity: 0.6; }
   .fc-type-submit {
     padding: 10px 18px; border-radius: 10px; border: none; background: var(--accent);
-    color: #fff; font-size: 13px; font-weight: 600; font-family: inherit; cursor: pointer;
+    color: var(--onAccent, #fff); font-size: 13px; font-weight: 600; font-family: inherit; cursor: pointer;
   }
   .fc-type-submit:disabled { opacity: 0.4; cursor: default; }
   .fc-type-feedback {
@@ -280,7 +281,7 @@ const FLASHCARD_CSS = `
     text-transform: uppercase; letter-spacing: 0.05em;
   }
   .fc-list-badge.new { background: rgba(33,150,243,0.15); color: #2196f3; }
-  .fc-list-badge.due { background: rgba(255,152,0,0.18); color: #ff9800; }
+  .fc-list-badge.due { background: rgba(255,152,0,0.18); color: var(--dueText); }
   .fc-list-badge.learned { background: rgba(76,175,80,0.15); color: #4caf50; }
   .fc-list-due-date {
     font-size: 10px; color: var(--textDim);
@@ -624,7 +625,7 @@ export default function FlashcardView() {
 
   // Due cards for study
   const now = Date.now()
-  const dueCards = cards.filter(c => !c.nextReview || c.nextReview <= now)
+  const dueCards = getDueCards(cards, now)
 
   // Study card
   const studyCard = dueCards[currentIdx] || null
@@ -793,7 +794,7 @@ export default function FlashcardView() {
         }
       } catch (err) {
         console.error('[Gnos] Anki import error:', err)
-        alert(`Failed to import Anki deck: ${err.message}`)
+        useAppStore.getState().showNotice({ message: `Couldn’t import that Anki deck. ${err.message}`, error: true }, 8000)
       }
       return
     }
@@ -950,7 +951,7 @@ export default function FlashcardView() {
               <span className="mobile-view-title-name">{liveDeck?.title || 'Flashcards'}</span>
             )}
             <span className="mobile-view-title-meta">
-              {cards.length} cards · <span style={{ color: dueCards.length > 0 ? '#ff9800' : 'inherit' }}>{dueCards.length} due</span>{(liveDeck?.streak || 0) > 0 ? ` · 🔥${liveDeck.streak}d` : ''}
+              {cardCount(cards.length)} · <span style={{ color: dueCards.length > 0 ? 'var(--dueText)' : 'inherit' }}>{dueCards.length} due</span>{(liveDeck?.streak || 0) > 0 ? ` · 🔥${liveDeck.streak}d` : ''}
             </span>
           </div>
         </div>
@@ -1115,9 +1116,9 @@ export default function FlashcardView() {
             </>
           ) : (
             <div className="fc-done-msg">
-              <h3>All caught up!</h3>
-              <p>No cards are due for review right now.</p>
-              <p style={{ marginTop: 8 }}>{cards.length} total cards in this deck</p>
+              <h3>{cards.every(isBlankCard) ? 'Nothing to study yet' : 'All caught up!'}</h3>
+              <p>{cards.every(isBlankCard) ? 'Write something on a card first.' : 'No cards are due for review right now.'}</p>
+              <p style={{ marginTop: 8 }}>{cardCount(cards.length)} in this deck</p>
               <button
                 className="fc-mode-btn"
                 style={{ marginTop: 16 }}
@@ -1256,8 +1257,8 @@ export default function FlashcardView() {
       {!isMobile && (
         <div className="fc-footer">
           <div className="fc-stats">
-            <span>{cards.length} cards</span>
-            <span style={{ color: dueCards.length > 0 ? '#ff9800' : 'var(--textDim)' }}>
+            <span>{cardCount(cards.length)}</span>
+            <span style={{ color: dueCards.length > 0 ? 'var(--dueText)' : 'var(--textDim)' }}>
               {dueCards.length} due
             </span>
             {fcStreakDots}

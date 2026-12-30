@@ -2,10 +2,15 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useContext, 
 import { createPortal } from 'react-dom'
 import { PaneContext } from '@/lib/PaneContext'
 import useAppStore from '@/store/useAppStore'
-import { generateCoverColor, makeId } from '@/lib/utils'
+import { coverBackground, coverTitleSize } from '@/lib/utils'
 import { importBooks, importAudioFile, importAudioFolder } from '@/lib/bookImport'
 import { loadReadingLog, loadNotebookContent, resetBaseDir, loadKanbanBoards, saveKanbanBoards } from '@/lib/storage'
-import Toast from '@/components/ui/Toast'
+import { deleteItems, deleteCollection, findLibraryItem } from '@/lib/deleteItems'
+import { createNotebook, startNewItem, createCollection } from '@/lib/createItems'
+import { useEscape } from '@/lib/useEscape'
+import { useNoteTextSearch } from '@/lib/noteSearch'
+import { cardCount, dueLabel } from '@/lib/decks'
+import { friendlyImportError } from '@/lib/importErrors'
 import { UniversalSettingsModal } from '@/components/SideNav'
 import { ContextMenu } from '@/components/ContextMenu'
 import { AddPopup } from '@/components/AddPopup'
@@ -14,7 +19,7 @@ import { CollectionFace } from '@/lib/collectionIcons'
 import { useIsMobile } from '@/lib/useIsMobile'
 import ProfileContent from '@/components/ProfileContent'
 import { FullCalendar } from '@/components/Calendar'
-import { AlignLeft, Archive, ArrowDownAZ, ArrowDownWideNarrow, ArrowRight, ArrowUpDown, ArrowUpWideNarrow, AudioLines, BarChart3, Book, Calendar, Check, ChevronRight, Clock, Ellipsis, Flag, Folder, GripVertical, ImagePlus, Layers, Link as LinkIcon, ListFilter, MessageSquare, Music, NotebookText, Palette, Pencil, Play, Plus, Search, Square, SquarePen, Star, StickyNote, Tag, Trash2, Type, User, Volume2, Waypoints, X, Zap } from 'lucide-react'
+import { AlignLeft, Archive, ArrowDownAZ, ArrowDownWideNarrow, ArrowRight, ArrowUpDown, ArrowUpWideNarrow, AudioLines, BarChart3, Book, Calendar, Check, ChevronRight, Clock, Ellipsis, Flag, Folder, GripVertical, ImagePlus, Layers, Link as LinkIcon, ListFilter, MessageSquare, Music, NotebookText, Palette, Pencil, Play, Plus, Puzzle, Search, Square, SquareKanban, SquarePen, Star, StickyNote, Tag, Trash2, Type, User, Volume2, Waypoints, X, Zap } from 'lucide-react'
 import QuickAccess from '@/components/QuickAccess'
 export { FullCalendar } // back-compat for existing imports
 
@@ -23,9 +28,6 @@ const SearchIcon = () => (
 )
 const DotsIcon = () => (
   <Ellipsis size={16} strokeWidth={2} />
-)
-const MusicIcon = () => (
-  <AudioLines size={28} strokeWidth={1.8} />
 )
 const PlusIcon = () => (
   <Plus size={14} strokeWidth={2} />
@@ -84,16 +86,36 @@ function CoverImg({ src, alt }) {
   )
 }
 
+// Cover for a book or audiobook without artwork. Same layout as NotebookCard and
+// SketchbookCard: spine, title, one line under it, small icon and label.
+function PlainBookCover({ title, author, icon, label }) {
+  const Icon = icon
+  return (
+    <>
+      <div style={{ position:'absolute', left:0, top:0, bottom:0, width:8,
+        background:'rgba(0,0,0,0.18)', zIndex:1 }} />
+      <div style={{ position:'relative', padding:'14px 12px 0 16px', flex:1, zIndex:2 }}>
+        <div style={{ fontSize:coverTitleSize(title), fontWeight:800, color:'#fff', lineHeight:1.25, letterSpacing:'0.025em', overflowWrap:'break-word', overflow:'hidden', display:'-webkit-box', WebkitLineClamp:4, WebkitBoxOrient:'vertical' }}>{title}</div>
+        {author && <div style={{ fontSize:10, color:'rgba(255,255,255,0.7)', marginTop:7, fontWeight:400, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{author}</div>}
+      </div>
+      <div style={{ position:'relative', padding:'0 12px 16px 16px', display:'flex', alignItems:'center', gap:6, zIndex:2 }}>
+        <Icon size={11} strokeWidth={1.5} color="rgba(255,255,255,0.85)" style={{ opacity: 0.7, flexShrink: 0 }} />
+        <span style={{ fontSize:8, fontWeight:800, letterSpacing:'.1em', color:'rgba(255,255,255,0.7)', textTransform:'uppercase' }}>{label}</span>
+      </div>
+    </>
+  )
+}
+const PLAIN_COVER = { padding: 0, justifyContent: 'flex-start', alignItems: 'stretch' }
+
 // memo: card grids re-render on every library write (e.g. reading progress);
 // props are stable objects so memo skips untouched cards.
 const BookCard = memo(function BookCard({ book, onOpen, onMenu }) {
-  const [c1, c2] = generateCoverColor(book.title)
   const pct = book.totalChapters > 1
     ? Math.round(((book.currentChapter || 0) / (book.totalChapters - 1)) * 100) : 0
   const fmt = (book.format === 'epub' || book.format === 'epub3') ? 'EPUB' : (book.format?.toUpperCase() || 'TXT')
   return (
     <div className="book-card-container" onContextMenu={e => { e.preventDefault(); onMenu(e, book) }}>
-      <div className="book-cover" style={{ '--c1': c1, '--c2': c2, background: `linear-gradient(135deg, ${c1}, ${c2})` }} onClick={() => onOpen(book)}>
+      <div className="book-cover" style={{ background: coverBackground(book), ...(!book.coverDataUrl && PLAIN_COVER) }} onClick={() => onOpen(book)}>
         {book.sourceMissing && (
           <div title="Source .epub file not found" style={{
             position: 'absolute', top: 6, left: 6, zIndex: 3,
@@ -109,26 +131,7 @@ const BookCard = memo(function BookCard({ book, onOpen, onMenu }) {
             <div className="cover-badge">{fmt}</div>
           </>
         ) : (
-          <>
-            {/* Left spine — darker shade of the gradient start color */}
-            <div style={{ position:'absolute', left:0, top:0, bottom:0, width:8,
-              background:'rgba(0,0,0,0.22)', zIndex:1 }} />
-            {/* Title + author — top section, matches NotebookCard layout */}
-            <div style={{ position:'relative', padding:'14px 12px 0 16px', flex:1, zIndex:2, display:'flex', flexDirection:'column' }}>
-              <div style={{ fontSize:13, fontWeight:800, color:'#fff', lineHeight:1.25, letterSpacing:'0.025em', wordBreak:'break-word', overflow:'hidden', display:'-webkit-box', WebkitLineClamp:4, WebkitBoxOrient:'vertical' }}>{book.title}</div>
-              {book.author && <div style={{ fontSize:10, color:'rgba(255,255,255,0.65)', marginTop:6, fontWeight:400, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{book.author}</div>}
-            </div>
-            {/* Bottom — format badge + ruled line accent */}
-            <div style={{ position:'relative', padding:'0 12px 14px 16px', display:'flex', flexDirection:'column', gap:7, zIndex:2 }}>
-              <div style={{ height:1, background:'rgba(255,255,255,0.28)', borderRadius:1 }} />
-              <div style={{
-                fontSize:8, fontWeight:800, letterSpacing:'.1em', textTransform:'uppercase',
-                color:'rgba(255,255,255,0.75)', alignSelf:'flex-start',
-                background:'rgba(0,0,0,0.18)', borderRadius:4, padding:'2px 6px 3px',
-                border:'1px solid rgba(255,255,255,0.18)',
-              }}>{fmt}</div>
-            </div>
-          </>
+          <PlainBookCover title={book.title} author={book.author} icon={Book} label={fmt} />
         )}
       </div>
       {pct > 0 && <div className="meta-prog-row" style={{ marginTop: 4, padding: '0 2px' }}><div className="meta-prog-track"><div className="meta-prog-fill" style={{ width: `${pct}%` }} /></div><span className="meta-prog-pct">{pct}%</span></div>}
@@ -146,23 +149,16 @@ const BookCard = memo(function BookCard({ book, onOpen, onMenu }) {
 // memo: card grids re-render on every library write (e.g. reading progress);
 // props are stable objects so memo skips untouched cards.
 const AudiobookCard = memo(function AudiobookCard({ book, onOpen, onMenu }) {
-  const [c1, c2] = book.coverColor
-    ? [book.coverColor, book.coverColor]
-    : generateCoverColor(book.title)
   const pct = book.listenProgress ? Math.round(book.listenProgress * 100) : 0
   return (
     <div className="book-card-container" onContextMenu={e => { e.preventDefault(); onMenu(e, book) }}>
-      <div className="book-cover" style={{ '--c1': c1, '--c2': c2, background: `linear-gradient(135deg, ${c1}, ${c2})` }} onClick={() => onOpen(book)}>
+      <div className="book-cover" style={{ background: coverBackground(book), ...(!book.coverDataUrl && PLAIN_COVER) }} onClick={() => onOpen(book)}>
         {book.coverDataUrl
-          ? <CoverImg src={book.coverDataUrl} alt={book.title} />
-          : (
-            <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '0 12px' }}>
-              <div style={{ opacity: 0.55 }}><MusicIcon /></div>
-              <div style={{ fontSize:13, fontWeight:800, color:'#fff', lineHeight:1.25, letterSpacing:'0.025em', textAlign:'center', wordBreak:'break-word', overflow:'hidden', display:'-webkit-box', WebkitLineClamp:4, WebkitBoxOrient:'vertical' }}>{book.title}</div>
-              {book.author && <div className="cover-author">{book.author}</div>}
-            </div>
-          )}
-        <div className="cover-badge">AUDIO</div>
+          ? <>
+              <CoverImg src={book.coverDataUrl} alt={book.title} />
+              <div className="cover-badge">AUDIO</div>
+            </>
+          : <PlainBookCover title={book.title} author={book.author} icon={AudioLines} label="Audio" />}
       </div>
       <div className="book-meta">
         <div className="meta-text">
@@ -232,7 +228,7 @@ function StreakFooter({ streakDays = 0, weekActivity = [false,false,false,false,
 // ─────────────────────────────────────────────────────────────────────────────
 const NB_COLORS  = ['#2d1b69','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#6b3fa0','#2e7d32','#c0392b','#00838f']
 const COLLECTION_COLORS = ['#388bfd', '#e05c7a', '#4a7c3f', '#e8922a', '#8250df', '#f0883e', '#56d4dd']
-export function EditItemModal({ heading, item, fields, colors = NB_COLORS, onSave, onClose }) {
+export function EditItemModal({ heading, item, fields, colors = NB_COLORS, saveLabel = 'Save', onSave, onClose }) {
   const has = f => fields.includes(f)
   const [title, setTitle]             = useState(item.title ?? item.name ?? '')
   const [author, setAuthor]           = useState(item.author || '')
@@ -355,7 +351,7 @@ export function EditItemModal({ heading, item, fields, colors = NB_COLORS, onSav
 
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 19 }}>
           <button onClick={onClose} style={{ background: 'none', border: '1px solid var(--border)', color: 'var(--textDim)', borderRadius: 8, padding: '7px 16px', fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}>Cancel</button>
-          <button onClick={save} style={{ background: 'var(--accent)', border: 'none', color: 'var(--bg)', borderRadius: 8, padding: '7px 16px', fontSize: 13, cursor: 'pointer', fontWeight: 600, fontFamily: 'inherit' }}>Save</button>
+          <button onClick={save} style={{ background: 'var(--accent)', border: 'none', color: 'var(--bg)', borderRadius: 8, padding: '7px 16px', fontSize: 13, cursor: 'pointer', fontWeight: 600, fontFamily: 'inherit' }}>{saveLabel}</button>
         </div>
       </div>
     </div>
@@ -388,74 +384,56 @@ Can't find <strong style={{ color: 'var(--text)' }}>{book.title}</strong>'s <cod
   )
 }
 
-export function SearchDropdown({ query, library, notebooks, sketchbooks, flashcardDecks, onOpenBook, onOpenAudio, onOpenNotebook, onOpenSketchbook, onOpenDeck, onClose, onDevCommand, onOpenGraph, onOpenCalendar, onReset }) {
+const SEARCH_PAGES = [
+  { view: 'calendar', names: ['calendar', 'events'], icon: <Calendar size={18} strokeWidth={1.5} color="white" />, title: 'Calendar', sub: 'Events and due dates', bg: 'linear-gradient(135deg,#1a4a3e,#2ecc71)' },
+  { view: 'kanban', names: ['task board', 'tasks', 'kanban', 'board'], icon: <SquareKanban size={18} strokeWidth={1.5} color="white" />, title: 'Task board', sub: 'Cards you move between columns', bg: 'linear-gradient(135deg,#6e4a1a,#e2a04a)' },
+  { view: 'graph', names: ['nebuli', 'graph'], icon: <Waypoints size={18} strokeWidth={1.5} color="white" />, title: 'Nebuli', sub: 'How your notes and books connect', bg: 'linear-gradient(135deg,#1a3a6e,#4a90e2)' },
+  { view: 'plugins', names: ['plugins', 'plugin manager'], icon: <Puzzle size={18} strokeWidth={1.5} color="white" />, title: 'Plugin Manager', sub: 'Add and remove plugins', bg: 'linear-gradient(135deg,#4a2a6e,#9b6be2)' },
+]
+
+const SEARCH_LIMIT = 8
+
+/** Arrow keys, Enter and Esc for a search field with a SearchDropdown inside
+ *  the same `box`. Focus stays in the field, so typing carries on. */
+export function handleSearchKeys(e, box, onClose) {
+  if (e.key === 'Escape') { e.preventDefault(); e.target.blur(); onClose(); return }
+  if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key) || e.nativeEvent.isComposing) return
+  const rows = [...(box?.querySelectorAll('.search-drop-item') || [])]
+  if (!rows.length) return
+  e.preventDefault()
+  const at = rows.findIndex(el => el.classList.contains('kbd'))
+  if (e.key === 'Enter') { rows[Math.max(at, 0)].click(); return }
+  rows[at]?.classList.remove('kbd')
+  const next = e.key === 'ArrowDown' ? (at + 1) % rows.length : (at <= 0 ? rows.length : at) - 1
+  rows[next].classList.add('kbd')
+  rows[next].scrollIntoView({ block: 'nearest' })
+}
+
+export function SearchDropdown({ query, library, notebooks, sketchbooks, flashcardDecks, onOpenBook, onOpenAudio, onOpenNotebook, onOpenSketchbook, onOpenDeck, onClose, onOpenPage, onDevCommand, onReset }) {
   const q = query.trim().toLowerCase()
+  const isCommand = q.startsWith('/') || q.startsWith('::')
+  const { hits: textHits, searching } = useNoteTextSearch(notebooks, isCommand ? '' : q)
+  const [showAllFor, setShowAllFor] = useState(null)
   if (!q) return null
 
-  // ── /calendar command ──────────────────────────────────────────────────────
-  if (q === '/calendar') {
-    return (
-      <div className="search-dropdown">
-        <button className="search-drop-item" onClick={() => { onOpenCalendar?.(); onClose() }}>
-          <div className="search-drop-cover" style={{ background: 'linear-gradient(135deg,#1a4a3e,#2ecc71)', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Calendar size={20} strokeWidth={1.5} color="white" style={{ opacity: 0.9 }} />
-          </div>
-          <div className="search-drop-info">
-            <div className="search-drop-title">Calendar</div>
-            <div className="search-drop-sub">Open full calendar view</div>
-          </div>
-        </button>
-      </div>
-    )
-  }
+  // Only offered where the host view can carry them out.
+  const command = q === '/reset' && onReset
+    ? { run: onReset, icon: '↺', title: 'Reset Gnos', sub: 'Return to onboarding — re-connect or create a new Archive' }
+    : q.startsWith('/dev') && onDevCommand
+      ? { run: () => onDevCommand('onboarding'), icon: '🧪', title: '/dev test onboarding', sub: 'Preview the onboarding flow — nothing is changed' }
+      : null
+  if (command) return (
+    <div className="search-dropdown">
+      <button className="search-drop-item" onClick={() => { command.run(); onClose() }}>
+        <div className="search-drop-cover" style={{ background: 'linear-gradient(135deg,#8b5e3c,#e8922a)', fontSize: 16 }}>{command.icon}</div>
+        <div className="search-drop-info">
+          <div className="search-drop-title">{command.title}</div>
+          <div className="search-drop-sub">{command.sub}</div>
+        </div>
+      </button>
+    </div>
+  )
 
-  // ── /nebuli command ────────────────────────────────────────────────────────────
-  if (q === '/nebuli' || q.startsWith('/nebuli ')) {
-    return (
-      <div className="search-dropdown">
-        <button className="search-drop-item" onClick={() => { onOpenGraph?.(); onClose() }}>
-          <div className="search-drop-cover" style={{ background: 'linear-gradient(135deg,#1a3a6e,#4a90e2)', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Waypoints size={20} strokeWidth={1.5} color="white" />
-          </div>
-          <div className="search-drop-info">
-            <div className="search-drop-title">Nebuli</div>
-            <div className="search-drop-sub">Knowledge graph · connections · orbits</div>
-          </div>
-        </button>
-      </div>
-    )
-  }
-
-  // ── /reset ────────────────────────────────────────────────────────────────
-  if (q === '/reset') {
-    return (
-      <div className="search-dropdown">
-        <button className="search-drop-item" onClick={() => { onReset?.(); onClose() }} style={{ gap: 10 }}>
-          <div className="search-drop-cover" style={{ background: 'linear-gradient(135deg,#c0392b,#e74c3c)', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>↺</div>
-          <div className="search-drop-info">
-            <div className="search-drop-title">Reset Gnos</div>
-            <div className="search-drop-sub">Return to onboarding — re-connect or create a new Archive</div>
-          </div>
-        </button>
-      </div>
-    )
-  }
-
-  // ── Dev commands ─────────────────────────────────────────────────────────────
-  if (q === '/dev test onboarding') {
-    return (
-      <div className="search-dropdown">
-        <button className="search-drop-item" onClick={() => { onDevCommand('onboarding'); onClose() }}
-          style={{ gap: 10 }}>
-          <div className="search-drop-cover" style={{ background: 'linear-gradient(135deg,#8b5e3c,#e8922a)', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>🧪</div>
-          <div className="search-drop-info">
-            <div className="search-drop-title">Test Onboarding</div>
-            <div className="search-drop-sub">Preview onboarding flow — read-only, no file system changes</div>
-          </div>
-        </button>
-      </div>
-    )
-  }
   // ── /perf — reader profiling without devtools ─────────────────────────────
   // The inspector blanks the app window (WKWebView repaint bug), so these drive
   // the profiler from the search bar and show results as an in-app overlay.
@@ -479,21 +457,27 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
       </div>
     )
   }
-  // Show hint when user starts typing /dev
-  if (q.startsWith('/dev')) {
-    return (
-      <div className="search-dropdown">
-        <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text)' }}>Dev Commands</div>
-        <button className="search-drop-item" onClick={() => { onDevCommand('onboarding'); onClose() }}>
-          <div className="search-drop-cover" style={{ background: 'linear-gradient(135deg,#8b5e3c,#e8922a)', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>🧪</div>
-          <div className="search-drop-info">
-            <div className="search-drop-title">/dev test onboarding</div>
-            <div className="search-drop-sub">Preview onboarding flow</div>
-          </div>
-        </button>
+  // Pages, by name or as a /command. Typing just "/" lists them all.
+  const pages = SEARCH_PAGES.filter(p => q.startsWith('/')
+    ? p.names.some(n => n.startsWith(q.slice(1)))
+    : q.length >= 3 && p.names.some(n => n.startsWith(q)))
+  const pageRow = ({ view, icon, title, sub, bg }) => (
+    <button key={view} className="search-drop-item" onClick={() => { onOpenPage(view); onClose() }}>
+      <div className="search-drop-cover" style={{ background: bg }}>
+        {icon}
       </div>
-    )
-  }
+      <div className="search-drop-info">
+        <div className="search-drop-title">{title}</div>
+        <div className="search-drop-sub">{sub}</div>
+      </div>
+    </button>
+  )
+  if (q.startsWith('/')) return (
+    <div className="search-dropdown">
+      {pages.length ? pages.map(pageRow)
+        : <div style={{ padding: '12px 14px', color: 'var(--textDim)', fontSize: 13 }}>No command called “{query.trim()}”</div>}
+    </div>
+  )
   // ── :: search: tags, due dates ────────────────────────────────────────────
   if (q.startsWith('::')) {
     const term = q.slice(2).trim().toLowerCase()
@@ -518,7 +502,7 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
           <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text)' }}>Due today</div>
           {results.length === 0
             ? <div style={{ padding: '8px 14px 12px', color: 'var(--textDim)', fontSize: 13 }}>Nothing due today</div>
-            : results.slice(0, 8).map(n => nbItem(n, <span style={{ color:'#b87000' }}>{formatDueBadgeLib(n.dueDate)?.text}</span>))
+            : results.slice(0, 8).map(n => nbItem(n, <span style={{ color:'var(--dueText)' }}>{formatDueBadgeLib(n.dueDate)?.text}</span>))
           }
         </div>
       )
@@ -530,7 +514,7 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
           <div style={{ padding: '8px 14px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text)' }}>Overdue</div>
           {results.length === 0
             ? <div style={{ padding: '8px 14px 12px', color: 'var(--textDim)', fontSize: 13 }}>No overdue notes</div>
-            : results.slice(0, 8).map(n => nbItem(n, <span style={{ color:'#c02020' }}>{formatDueBadgeLib(n.dueDate)?.text}</span>))
+            : results.slice(0, 8).map(n => nbItem(n, <span style={{ color:'var(--overdueText)' }}>{formatDueBadgeLib(n.dueDate)?.text}</span>))
           }
         </div>
       )
@@ -559,7 +543,10 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
   }
 
   const bookResults = library.filter(b => b.title?.toLowerCase().includes(q) || b.author?.toLowerCase().includes(q))
-  const nbResults   = notebooks.filter(n => n.title?.toLowerCase().includes(q) || n.tags?.some(t => t.toLowerCase().includes(q)))
+  const byName = n => n.title?.toLowerCase().includes(q) || n.tags?.some(t => t.toLowerCase().includes(q))
+  const nbResults   = notebooks.filter(byName)
+  // Notes that only mention it in their text come after everything matched by name.
+  const textResults = notebooks.filter(n => textHits.has(n.id) && !byName(n))
   const sbResults   = (sketchbooks || []).filter(s => s.title?.toLowerCase().includes(q) || s.ocrText?.toLowerCase().includes(q))
   // Decks match on title or on any card's front/back text
   const fdResults   = (flashcardDecks || []).filter(d =>
@@ -571,16 +558,18 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
     ...nbResults.map(n => ({ ...n, _isNb: true })),
     ...sbResults.map(s => ({ ...s, _isSb: true })),
     ...fdResults.map(d => ({ ...d, _isFd: true })),
+    ...textResults.map(n => ({ ...n, _isNb: true })),
   ]
-  if (!all.length) return (
+  const shown = showAllFor === q ? all : all.slice(0, SEARCH_LIMIT)
+  if (!all.length && !pages.length) return (
     <div className="search-dropdown">
-      <div style={{ padding: '12px 14px', color: 'var(--textDim)', fontSize: 13 }}>No results for "{query}"</div>
+      <div style={{ padding: '12px 14px', color: 'var(--textDim)', fontSize: 13 }}>{searching ? 'Searching your notes…' : `No results for “${query.trim()}”`}</div>
     </div>
   )
   return (
     <div className="search-dropdown">
-      {all.slice(0, 8).map(item => {
-        const [c1, c2] = generateCoverColor(item.title)
+      {pages.map(pageRow)}
+      {shown.map(item => {
         const isAudio = item.type === 'audio'
         const isNb    = item._isNb
         const isSb    = item._isSb
@@ -609,9 +598,7 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
           }}>
             {/* Cover — solid color for notebooks/sketchbooks, gradient for books/audio, matching sidenav MiniCover */}
             <div className="search-drop-cover" style={{
-              background: (isNb || isSb || isFd)
-                ? (item.coverColor || (isNb ? '#2d1b69' : isFd ? '#7a3b8f' : '#0d5eaf'))
-                : `linear-gradient(135deg,${c1},${c2})`,
+              background: coverBackground(item),
             }}>
               {item.coverDataUrl
                 ? <img src={item.coverDataUrl} alt="" style={{ width:'100%',height:'100%',objectFit:'cover',borderRadius:4 }} />
@@ -623,8 +610,10 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
             <div className="search-drop-info">
               <div className="search-drop-title">{item.title}</div>
               {item.author && <div className="search-drop-sub">{item.author}</div>}
-              {isNb && <div className="search-drop-sub">{item.wordCount || 0} words</div>}
-              {isFd && <div className="search-drop-sub">{(item.cards || []).length} cards</div>}
+              {isNb && (textHits.has(item.id)
+                ? <div className="search-drop-sub">{textHits.get(item.id)}</div>
+                : <div className="search-drop-sub">{item.wordCount || 0} {item.wordCount === 1 ? 'word' : 'words'}</div>)}
+              {isFd && <div className="search-drop-sub">{cardCount((item.cards || []).length)}</div>}
               {cardHit && (
                 <div className="search-drop-sub" style={{ fontStyle:'italic', opacity:0.75 }}>
                   {(cardHit.front || '').slice(0, 60)}{(cardHit.front || '').length > 60 ? '…' : ''}
@@ -648,6 +637,12 @@ export function SearchDropdown({ query, library, notebooks, sketchbooks, flashca
           </button>
         )
       })}
+      {shown.length < all.length && (
+        <button className="search-drop-item search-drop-more" onClick={() => setShowAllFor(q)}>
+          Show all {all.length} results
+        </button>
+      )}
+      {searching && <div className="search-drop-status">Searching inside your notes…</div>}
     </div>
   )
 }
@@ -704,7 +699,7 @@ const NotebookCard = memo(function NotebookCard({ nb, onOpen, onMenu }) {
 
             {/* Title + date — top section */}
             <div style={{ position:'relative', padding:'14px 12px 0 16px', flex:1, zIndex:2 }}>
-              <div style={{ fontSize:13, fontWeight:800, color:'#fff', lineHeight:1.25, letterSpacing:'0.025em', wordBreak:'break-word', overflow:'hidden', display:'-webkit-box', WebkitLineClamp:4, WebkitBoxOrient:'vertical' }}>{nb.title}</div>
+              <div style={{ fontSize:coverTitleSize(nb.title), fontWeight:800, color:'#fff', lineHeight:1.25, letterSpacing:'0.025em', overflowWrap:'break-word', overflow:'hidden', display:'-webkit-box', WebkitLineClamp:4, WebkitBoxOrient:'vertical' }}>{nb.title}</div>
               {dateStr && <div style={{ fontSize:10, color:'rgba(255,255,255,0.6)', marginTop:7, fontWeight:400 }}>{dateStr}</div>}
             </div>
 
@@ -747,7 +742,7 @@ const NotebookCard = memo(function NotebookCard({ nb, onOpen, onMenu }) {
 // memo: card grids re-render on every library write (e.g. reading progress);
 // props are stable objects so memo skips untouched cards.
 const SketchbookCard = memo(function SketchbookCard({ sb, onOpen, onMenu }) {
-  const color = sb.gnos_canvasBg || sb.coverColor || '#0d5eaf'
+  const color = sb.coverColor || sb.gnos_canvasBg || '#0d5eaf'
   const dateStr = sb.updatedAt || sb.createdAt
     ? new Date(sb.updatedAt || sb.createdAt).toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' })
     : ''
@@ -782,7 +777,7 @@ const SketchbookCard = memo(function SketchbookCard({ sb, onOpen, onMenu }) {
 
             {/* Title + date */}
             <div style={{ position:'relative', padding:'14px 12px 0 16px', flex:1, zIndex:2 }}>
-              <div style={{ fontSize:13, fontWeight:800, color:'#fff', lineHeight:1.25, letterSpacing:'0.025em', wordBreak:'break-word', overflow:'hidden', display:'-webkit-box', WebkitLineClamp:4, WebkitBoxOrient:'vertical' }}>{sb.title}</div>
+              <div style={{ fontSize:coverTitleSize(sb.title), fontWeight:800, color:'#fff', lineHeight:1.25, letterSpacing:'0.025em', overflowWrap:'break-word', overflow:'hidden', display:'-webkit-box', WebkitLineClamp:4, WebkitBoxOrient:'vertical' }}>{sb.title}</div>
               {dateStr && <div style={{ fontSize:10, color:'rgba(255,255,255,0.6)', marginTop:7, fontWeight:400 }}>{dateStr}</div>}
             </div>
 
@@ -819,15 +814,7 @@ const SketchbookCard = memo(function SketchbookCard({ sb, onOpen, onMenu }) {
 const FlashcardDeckCard = memo(function FlashcardDeckCard({ deck, onOpen, onMenu }) {
   const color = deck.color || '#6b3fa0'
   const cards = deck.cards || []
-  const now = Date.now()
-  const dueSoon = cards.filter(c => c.nextReview && c.nextReview <= now + 86400000 * 1).length || 0
-  const nextDue = cards.reduce((min, c) => {
-    if (!c.nextReview) return 0
-    const days = Math.max(0, Math.ceil((c.nextReview - now) / 86400000))
-    return Math.min(min, days)
-  }, Infinity)
-  const dueText = dueSoon > 0 ? `${dueSoon} due` : nextDue < Infinity ? `${nextDue}d` : ''
-  const dueUrgent = dueSoon > 0
+  const { text: dueText, urgent: dueUrgent } = dueLabel(cards)
   return (
     <div className="book-card-container" style={{ cursor:'pointer' }}
       onClick={() => onOpen(deck)}
@@ -839,15 +826,15 @@ const FlashcardDeckCard = memo(function FlashcardDeckCard({ deck, onOpen, onMenu
         {/* Flashcard icon + title */}
         <div style={{ position:'relative', padding:'14px 12px 0 16px', flex:1, zIndex:2 }}>
           <Layers size={20} strokeWidth={1.5} color="rgba(255,255,255,0.8)" style={{ marginBottom: 6, opacity: 0.7 }} />
-          <div style={{ fontSize:13, fontWeight:800, color:'#fff', lineHeight:1.25, wordBreak:'break-word', overflow:'hidden', display:'-webkit-box', WebkitLineClamp:3, WebkitBoxOrient:'vertical' }}>{deck.title}</div>
+          <div style={{ fontSize:coverTitleSize(deck.title), fontWeight:800, color:'#fff', lineHeight:1.25, overflowWrap:'break-word', overflow:'hidden', display:'-webkit-box', WebkitLineClamp:3, WebkitBoxOrient:'vertical' }}>{deck.title}</div>
         </div>
         {/* Card count + due badge */}
-        <div style={{ position:'relative', padding:'0 16px 14px', zIndex:2, display:'flex', gap:8, alignItems:'center' }}>
-          <span style={{ fontSize:11, color:'rgba(255,255,255,0.7)' }}>{cards.length} cards</span>
+        <div style={{ position:'relative', padding:'0 10px 14px 16px', zIndex:2, display:'flex', flexWrap:'wrap', gap:'4px 6px', alignItems:'center' }}>
+          <span style={{ fontSize:11, whiteSpace:'nowrap', color:'rgba(255,255,255,0.7)' }}>{cardCount(cards.length)}</span>
           {dueText && (
             <span style={{ fontSize:10, fontWeight:700,
               background: dueUrgent ? 'var(--accent, rgba(255,152,0,0.85))' : 'rgba(255,255,255,0.18)',
-              color:'#fff', borderRadius:8, padding:'1px 7px' }}>{dueText}</span>
+              color:'#fff', borderRadius:8, padding:'1px 7px', whiteSpace:'nowrap' }}>{dueText}</span>
           )}
         </div>
       </div>
@@ -855,7 +842,7 @@ const FlashcardDeckCard = memo(function FlashcardDeckCard({ deck, onOpen, onMenu
         <div className="meta-text">
           <div className="meta-title">{deck.title}</div>
           <div className="meta-author" style={{ display:'flex', alignItems:'center', gap:6 }}>
-            {cards.length} cards
+            {cardCount(cards.length)}
             {dueText && (
               <span style={{ fontSize:10, fontWeight:600,
                 color: dueUrgent ? 'var(--accent, #ff9800)' : 'var(--textDim)' }}>{dueText}</span>
@@ -1016,7 +1003,18 @@ function KanbanCardModal({ card, onSave, onDelete, onClose }) {
     setComments(c => [...c,{id:makeCmtId(),text:newCmt.trim(),createdAt:new Date().toISOString()}])
     setNewCmt('')
   }
-  const save = () => canSave && onSave({title:title.trim(),dueDate,priority,description,comments})
+  // A comment typed but not sent still counts.
+  const save = () => canSave && onSave({title:title.trim(),dueDate,priority,description,
+    comments: newCmt.trim() ? [...comments,{id:makeCmtId(),text:newCmt.trim(),createdAt:new Date().toISOString()}] : comments})
+  const dirty = !!newCmt.trim() || title !== (card?.title||'') || dueDate !== (card?.dueDate||'')
+    || priority !== (card?.priority||'none') || description !== (card?.description||'') || comments !== (card?.comments||comments)
+  useEscape(true, onClose)
+  // Return in the title, or ⌘/Ctrl+Return anywhere, saves.
+  const onKeyDown = e => {
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+    if (e.metaKey || e.ctrlKey || e.target.dataset.submitOnEnter) { e.preventDefault(); save() }
+  }
+  const pressedOverlay = useRef(false)
 
   // Type scale collapsed to 3 obvious steps (was 7 near-duplicate sizes —
   // 18/12.5/12/11/10/9/13 — bunched within a few px of each other with no
@@ -1039,8 +1037,12 @@ function KanbanCardModal({ card, onSave, onDelete, onClose }) {
   const divider = <div style={{height:1,background:'var(--borderSubtle)',flexShrink:0}}/>
 
   return (
-    <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.55)',zIndex:4000,display:'flex',alignItems:'center',justifyContent:'center',backdropFilter:'blur(6px)'}} onClick={onClose}>
-      <div style={{
+    <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.55)',zIndex:4000,display:'flex',alignItems:'center',justifyContent:'center',backdropFilter:'blur(6px)'}}
+      onKeyDown={onKeyDown}
+      // Clicking away closes it, but never throws away something typed.
+      onMouseDown={e=>{pressedOverlay.current = e.target===e.currentTarget}}
+      onClick={e=>{if(e.target===e.currentTarget&&pressedOverlay.current&&!dirty)onClose()}}>
+      <div role="dialog" aria-modal="true" aria-label={isNew?'New Task':'Edit Task'} style={{
         background:'color-mix(in srgb, var(--surfaceAlt) 96%, transparent)',
         backdropFilter:'blur(14px)',WebkitBackdropFilter:'blur(14px)',
         borderRadius:16,width:440,maxWidth:'calc(100vw - 32px)',maxHeight:'calc(100vh - 48px)',display:'flex',flexDirection:'column',border:'none'}} onClick={e=>e.stopPropagation()}>
@@ -1058,7 +1060,7 @@ function KanbanCardModal({ card, onSave, onDelete, onClose }) {
         <div style={{padding:'20px 20px',display:'flex',flexDirection:'column',gap:20,overflow:'auto'}}>
           <div>
             <FieldLabel icon={Type}>Title</FieldLabel>
-            <input value={title} onChange={e=>setTitle(e.target.value)} placeholder="e.g. Fix modal mobile breakpoint" autoFocus
+            <input value={title} onChange={e=>setTitle(e.target.value)} placeholder="e.g. Book the train" autoFocus data-submit-on-enter="true"
               onFocus={onFocusRing} onBlur={onBlurRing} style={field}/>
           </div>
 
@@ -1199,7 +1201,33 @@ export function KanbanBoard() {
   const ICON_KB_EDIT  = '<path d="M10.8 2.8a1.98 1.98 0 0 1 2.8 2.8l-7.8 7.8-3.6.8.8-3.6 7.8-7.8z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M9.4 4.2l2.8 2.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'
   const ICON_KB_TRASH = '<path d="M2.5 4.5h11M6.4 4.2v-1A1.2 1.2 0 0 1 7.6 2h.8a1.2 1.2 0 0 1 1.2 1.2v1M3.8 4.8l.6 8a1.5 1.5 0 0 0 1.5 1.4h4.2a1.5 1.5 0 0 0 1.5-1.4l.6-8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.6 7.3v4M9.4 7.3v4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'
 
-  const persist = async b => { setBoard(b); await saveKanbanBoards(b) }
+  const boardRef = useRef(null)
+  useEffect(() => { boardRef.current = board }, [board])
+  const persist = async b => {
+    boardRef.current = b
+    setBoard(b)
+    if (await saveKanbanBoards(b) === false) {
+      useAppStore.getState().showNotice({
+        message: 'Your last change to the board isn’t saved.', error: true,
+        actionLabel: 'Try again', onAction: () => persist(boardRef.current),
+      }, 15000)
+    }
+  }
+  const noticeUndo = (message, restore) => useAppStore.getState().showNotice({
+    message, actionLabel: 'Undo', onAction: () => persist(restore(boardRef.current)),
+  }, 8000)
+  const deleteColumn = (colId) => {
+    const at = board.columns.findIndex(c => c.id === colId)
+    const col = board.columns[at]
+    if (!col) return
+    persist({ ...board, columns: board.columns.filter(c => c.id !== colId) })
+    const n = col.cards.length
+    noticeUndo(`Deleted “${col.title}”${n ? ` and its ${n} task${n === 1 ? '' : 's'}` : ''}`, b => {
+      const columns = [...b.columns]
+      columns.splice(at, 0, col)
+      return { ...b, columns }
+    })
+  }
 
   const addCard = (colId, data) => {
     const card = {id:makeCardId(),createdAt:new Date().toISOString(),...data}
@@ -1213,6 +1241,18 @@ export function KanbanBoard() {
   const deleteCard = (colId, cardId) => {
     persist({...board,columns:board.columns.map(c=>c.id===colId?{...c,cards:c.cards.filter(cd=>cd.id!==cardId)}:c)})
     setEditingCard(null)
+    const cards = board.columns.find(c => c.id === colId)?.cards || []
+    const at = cards.findIndex(c => c.id === cardId)
+    if (at < 0) return
+    noticeUndo(`Deleted “${cards[at].title}”`, b => {
+      const target = b.columns.some(c => c.id === colId) ? colId : b.columns[0]?.id
+      return { ...b, columns: b.columns.map(c => {
+        if (c.id !== target) return c
+        const next = [...c.cards]
+        next.splice(at, 0, cards[at])
+        return { ...c, cards: next }
+      }) }
+    })
   }
   useEffect(() => {
     if (!board) return
@@ -1263,7 +1303,8 @@ export function KanbanBoard() {
         }
         if (c.id === d.fromCol && c.id === toCol) {
           const arr = c.cards.filter(x=>x.id!==d.id)
-          const adjustedIdx = Math.min(insertIdx, arr.length)
+          // insertIdx counted the card itself, which has just been taken out.
+          const adjustedIdx = insertIdx > c.cards.indexOf(card) ? insertIdx - 1 : insertIdx
           arr.splice(adjustedIdx, 0, card)
           return {...c, cards: arr}
         }
@@ -1352,7 +1393,7 @@ export function KanbanBoard() {
                 {editColId===col.id
                   ?<input value={editColName2} autoFocus onChange={e=>setEditColName2(e.target.value)}
                     onBlur={()=>{persist({...board,columns:board.columns.map(c=>c.id===col.id?{...c,title:editColName2||col.title}:c)});setEditColId2(null)}}
-                    onKeyDown={e=>{if(e.key==='Enter'||e.key==='Escape'){persist({...board,columns:board.columns.map(c=>c.id===col.id?{...c,title:editColName2||col.title}:c)});setEditColId2(null)}}}
+                    onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();setEditColId2(null)}}}
                     style={{flex:1,background:'none',border:'none',borderBottom:'1px solid var(--accent)',color:'var(--text)',fontSize:13,fontWeight:600,padding:'2px 0',fontFamily:'inherit',outline:'none'}}/>
                   :<span onClick={()=>{setEditColId2(col.id);setEditColName2(col.title)}}
                     style={{fontSize:13,fontWeight:600,color:'var(--text)',cursor:'pointer',flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}
@@ -1420,7 +1461,7 @@ export function KanbanBoard() {
                             <span style={{flex:1}}/>
                             {card.dueDate&&(
                               <span style={{fontSize:11,fontWeight:500,display:'inline-flex',alignItems:'center',gap:3,
-                                color:isOverdue(card.dueDate)?'#f85149':isToday(card.dueDate)?'#f97316':'var(--textDim)'}}>
+                                color:isOverdue(card.dueDate)?'var(--overdueText)':isToday(card.dueDate)?'var(--dueText)':'var(--textDim)'}}>
                                 <Clock size={11} strokeWidth={2} />
                                 {kanbanDueLabel(card.dueDate)}
                               </span>
@@ -1474,7 +1515,7 @@ export function KanbanBoard() {
             if (col) { setEditColId2(col.id); setEditColName2(col.title) }
           }},
           { label: 'Delete', icon: ICON_KB_TRASH, danger: true, action: () => {
-            persist({ ...board, columns: board.columns.filter(c => c.id !== colMenu.colId) })
+            deleteColumn(colMenu.colId)
           }},
         ]} />
       )}
@@ -1484,6 +1525,7 @@ export function KanbanBoard() {
 
 // ── ProfileModal ──────────────────────────────────────────────────────────────
 function ProfileModal({ onClose }) {
+  useEscape(true, onClose)
   const isMobile = useIsMobile()
   const paneTabId          = useContext(PaneContext)
   const library            = useAppStore(s => s.library)
@@ -1809,6 +1851,9 @@ function OnboardingViewDev({ onClose }) {
 // ViewModeBtn uses (click-cycles the primary state, long-press opens a full
 // picker dropdown).
 // ─────────────────────────────────────────────────────────────────────────────
+// Stays up until the import's own result replaces it.
+const IMPORT_NOTICE_MS = 10 * 60 * 1000
+
 const TYPE_FILTER_CYCLE = ['all', 'book', 'audio', 'notebook', 'sketchbook', 'flashcard', 'quicknotes']
 const TYPE_FILTER_META = {
   all:        { icon: <ListFilter  size={15} strokeWidth={1.5} />, label: 'All Types',  title: 'Showing all types' },
@@ -1820,14 +1865,11 @@ const TYPE_FILTER_META = {
   quicknotes: { icon: <StickyNote  size={14} strokeWidth={1.6} />, label: 'Quicknotes', title: 'Filter: Quicknotes' },
 }
 
-/** Click cycles to the next type; long-press (300ms hold) opens a dropdown to
- *  jump straight to any type. Same interaction shape as NotebookView's
- *  live/source/preview switcher. */
+/** Opens a menu of item types to show. */
 function TypeFilterBtn({ typeFilter, setTypeFilter }) {
   const [dropOpen, setDropOpen] = useState(false)
-  const holdTimer = useRef(null)
-  const didLong   = useRef(false)
-  const wrapRef   = useRef(null)
+  const wrapRef = useRef(null)
+  useEscape(dropOpen, () => setDropOpen(false))
 
   useEffect(() => {
     if (!dropOpen) return
@@ -1839,26 +1881,19 @@ function TypeFilterBtn({ typeFilter, setTypeFilter }) {
   return (
     <div style={{ position: 'relative', flexShrink: 0 }} ref={wrapRef}>
       <button className={`gnos-settings-btn${typeFilter !== 'all' ? ' active' : ''}`}
-        title={TYPE_FILTER_META[typeFilter].title}
-        onMouseDown={() => { didLong.current = false; holdTimer.current = setTimeout(() => { didLong.current = true; setDropOpen(d => !d) }, 300) }}
-        onMouseUp={() => clearTimeout(holdTimer.current)}
-        onMouseLeave={() => clearTimeout(holdTimer.current)}
-        onClick={() => {
-          if (didLong.current) return
-          const i = TYPE_FILTER_CYCLE.indexOf(typeFilter)
-          setTypeFilter(TYPE_FILTER_CYCLE[(i + 1) % TYPE_FILTER_CYCLE.length])
-          setDropOpen(false)
-        }}
+        title={typeFilter === 'all' ? 'Filter by type' : TYPE_FILTER_META[typeFilter].title}
+        aria-haspopup="menu" aria-expanded={dropOpen}
+        onClick={() => setDropOpen(o => !o)}
       >
         {TYPE_FILTER_META[typeFilter].icon}
       </button>
       {dropOpen && (
         <div style={{
-          position: 'absolute', top: 'calc(100% + 6px)', right: 0,
+          position: 'absolute', top: 'calc(100% + 12px)', right: 0,
           background: 'var(--surfaceAlt)',
           border: '1px solid var(--border)',
           boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
-          borderRadius: 10, overflow: 'hidden', minWidth: 150, zIndex: 'var(--z-popover)' }}>
+          borderRadius: 10, overflow: 'hidden', minWidth: 170, zIndex: 'var(--z-popover)' }}>
           {TYPE_FILTER_CYCLE.map(t => (
             <button key={t} onMouseDown={e => { e.preventDefault(); setTypeFilter(t); setDropOpen(false) }}
               style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 14px', border: 'none', background: 'none', width: '100%', cursor: 'pointer', textAlign: 'left', fontSize: 13, fontFamily: 'inherit', color: typeFilter === t ? 'var(--accent)' : 'var(--text)' }}>
@@ -1898,6 +1933,7 @@ const SORT_META = {
  *  direction. 'Manual order' turns sorting off and falls back to drag order. */
 function SortFilterBtn({ sortBy, setSortBy, sortDir, setSortDir }) {
   const [dropOpen, setDropOpen] = useState(false)
+  useEscape(dropOpen, () => setDropOpen(false))
   const wrapRef = useRef(null)
 
   useEffect(() => {
@@ -1958,27 +1994,18 @@ export default function LibraryView() {
   const setActiveNotebook  = useAppStore(s => s.setActiveNotebook)
   const setActiveAudioBook = useAppStore(s => s.setActiveAudioBook)
   const setActiveSketchbook = useAppStore(s => s.setActiveSketchbook)
-  const removeBook      = useAppStore(s => s.removeBook)
-  const removeNotebook  = useAppStore(s => s.removeNotebook)
-  const removeSketchbook = useAppStore(s => s.removeSketchbook)
   const addBook         = useAppStore(s => s.addBook)
   const persistLibrary  = useAppStore(s => s.persistLibrary)
   const updateBook      = useAppStore(s => s.updateBook)
-  const addNotebook      = useAppStore(s => s.addNotebook)
   const updateNotebook   = useAppStore(s => s.updateNotebook)
   const persistNotebooks = useAppStore(s => s.persistNotebooks)
-  const addSketchbook    = useAppStore(s => s.addSketchbook)
   const persistSketchbooks = useAppStore(s => s.persistSketchbooks)
   const collections          = useAppStore(s => s.collections)
-  const addCollection        = useAppStore(s => s.addCollection)
-  const removeCollection     = useAppStore(s => s.removeCollection)
   const updateCollection     = useAppStore(s => s.updateCollection)
   const addToCollection      = useAppStore(s => s.addToCollection)
   const persistCollections   = useAppStore(s => s.persistCollections)
   const activeCollectionId   = useAppStore(s => s.activeCollectionId)
   const flashcardDecks        = useAppStore(s => s.flashcardDecks)
-  const addDeck               = useAppStore(s => s.addDeck)
-  const removeDeck            = useAppStore(s => s.removeDeck)
   const setActiveFlashcardDeck = useAppStore(s => s.setActiveFlashcardDeck)
   const persistFlashcardDecks  = useAppStore(s => s.persistFlashcardDecks)
   const activeTab        = useAppStore(s => s.activeLibTab)
@@ -1988,7 +2015,6 @@ export default function LibraryView() {
   const setArchivePath        = useAppStore(s => s.setArchivePath)
   const persistPreferences    = useAppStore(s => s.persistPreferences)
   const unifiedLibraryOrder   = useAppStore(s => s.unifiedLibraryOrder)
-  const openOnCreate          = useAppStore(s => s.openOnCreate)
 
   // Streak data (hoisted from StreakFooter so mobile header can use it)
   const [streakDays,    setStreakDays]    = useState(0)
@@ -2014,7 +2040,7 @@ export default function LibraryView() {
   // Epub whose kept .epub source file went missing (A86) — opening it prompts
   // to remove the book instead of navigating into a broken reader.
   const [missingBookPrompt, setMissingBookPrompt] = useState(null)
-  const [toast,      setToast]      = useState(null) // { message, error }
+  const showNotice            = useAppStore(s => s.showNotice)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [profileOpen,  setProfileOpen]  = useState(false)
   const [activeCollection, setActiveCollection] = useState(null)
@@ -2321,7 +2347,7 @@ export default function LibraryView() {
   useEffect(() => {
     const handler = async (e) => {
       const { file } = e.detail
-      setToast({ message: 'Importing…' })
+      showNotice({ message: 'Importing…' }, IMPORT_NOTICE_MS)
       const { added, errors } = await importBooks([file])
       for (const book of added) addBook(book)
       // Read fresh from the store, not the closed-over prop — this
@@ -2334,9 +2360,8 @@ export default function LibraryView() {
         useAppStore.getState().persistCollections()
       }
       if (added.length) await persistLibrary()
-      if (errors.length) setToast({ message: errors[0], error: true })
-      else if (added.length) setToast({ message: `Added ${added.length} book${added.length > 1 ? 's' : ''}!` })
-      setTimeout(() => setToast(null), 2500)
+      if (errors.length) showNotice({ message: errors[0], error: true }, 6000)
+      else if (added.length) showNotice({ message: `Added ${added.length} book${added.length > 1 ? 's' : ''}!` })
     }
     const editHandler = (e) => {
       const { item } = e.detail
@@ -2364,12 +2389,12 @@ export default function LibraryView() {
       window.removeEventListener('keydown', keyHandler)
       window.removeEventListener('gnos:missing-book-prompt', missingBookHandler)
     }
-  }, [addBook, persistLibrary])
+  }, [addBook, persistLibrary, showNotice])
 
   async function handleBookFiles(e) {
     const files = e.target.files
     if (!files?.length) return
-    setToast({ message: 'Importing…' })
+    showNotice({ message: 'Importing…' }, IMPORT_NOTICE_MS)
     const { added, errors } = await importBooks(files)
     for (const book of added) addBook(book)
     // Imported while a collection was open — file into it, same as the
@@ -2379,10 +2404,9 @@ export default function LibraryView() {
       persistCollections()
     }
     if (added.length) await persistLibrary()
-    if (errors.length) setToast({ message: errors[0], error: true })
-    else if (added.length) setToast({ message: `Added ${added.length} book${added.length > 1 ? 's' : ''}!` })
-    else setToast({ message: 'No supported files found (.epub, .pdf)', error: true })
-    setTimeout(() => setToast(null), errors.length ? 6000 : 3000)
+    if (errors.length) showNotice({ message: errors[0], error: true }, 6000)
+    else if (added.length) showNotice({ message: `Added ${added.length} book${added.length > 1 ? 's' : ''}!` })
+    else showNotice({ message: 'Gnos can only add EPUB and PDF books.', error: true }, 6000)
     e.target.value = ''
   }
 
@@ -2391,29 +2415,28 @@ export default function LibraryView() {
     if (!files.length) return
     // If multiple files selected, treat as multi-chapter folder audiobook
     if (files.length > 1) {
-      setToast({ message: 'Importing audiobook folder…' })
+      showNotice({ message: 'Importing audiobook folder…' }, IMPORT_NOTICE_MS)
       try {
         const book = await importAudioFolder(e.target.files)
         addBook(book)
         if (activeCollectionId) { addToCollection(activeCollectionId, book.id); persistCollections() }
         await persistLibrary()
-        setToast({ message: `Imported "${book.title}" — ${book.totalChapters} chapters!` })
+        showNotice({ message: `Imported "${book.title}" — ${book.totalChapters} chapters!` })
       } catch (err) {
-        setToast({ message: err.message, error: true })
+        showNotice({ message: friendlyImportError(err, files[0].name), error: true }, 6000)
       }
     } else {
-      setToast({ message: 'Importing audiobook…' })
+      showNotice({ message: 'Importing audiobook…' }, IMPORT_NOTICE_MS)
       try {
         const book = await importAudioFile(files[0])
         addBook(book)
         if (activeCollectionId) { addToCollection(activeCollectionId, book.id); persistCollections() }
         await persistLibrary()
-        setToast({ message: `Added "${book.title}"!` })
+        showNotice({ message: `Added "${book.title}"!` })
       } catch (err) {
-        setToast({ message: err.message, error: true })
+        showNotice({ message: friendlyImportError(err, files[0].name), error: true }, 6000)
       }
     }
-    setTimeout(() => setToast(null), 2500)
     e.target.value = ''
   }
 
@@ -2514,10 +2537,7 @@ export default function LibraryView() {
     return buildAddToCollectionSubmenu({
       collections, itemId,
       onCreateNew: id => {
-        const newCol = { id: makeId('col'), name: 'New Collection', items: [id], color: '' }
-        addCollection(newCol)
-        addToCollection(newCol.id, id)
-        persistCollections()
+        createCollection({ items: [id] })
         // Switch to collections tab so user sees it
         setActiveLibTab('collections')
         setView('library')
@@ -2536,12 +2556,7 @@ export default function LibraryView() {
         label: 'Add to Collection', icon: ICON_COLLECT,
         submenu: makeCollectionSubmenu(book.id),
       },
-      { label: 'Delete', icon: ICON_TRASH, danger: true, action: async () => {
-        const { moveToTrash } = await import('@/lib/storage')
-        await moveToTrash('book', book.id, book.title, book)
-        removeBook(book.id)
-        persistLibrary()
-      }},
+      { label: 'Delete', icon: ICON_TRASH, danger: true, action: () => deleteItems([book.id]) },
     ]})
   }
   function showAudioMenu(e, book) {
@@ -2554,12 +2569,7 @@ export default function LibraryView() {
         label: 'Add to Collection', icon: ICON_COLLECT,
         submenu: makeCollectionSubmenu(book.id),
       },
-      { label: 'Delete', icon: ICON_TRASH, danger: true, action: async () => {
-        const { moveToTrash } = await import('@/lib/storage')
-        await moveToTrash('audio', book.id, book.title, book)
-        removeBook(book.id)
-        persistLibrary()
-      }},
+      { label: 'Delete', icon: ICON_TRASH, danger: true, action: () => deleteItems([book.id]) },
     ]})
   }
   function showNbMenu(e, nb) {
@@ -2572,12 +2582,7 @@ export default function LibraryView() {
         label: 'Add to Collection', icon: ICON_COLLECT,
         submenu: makeCollectionSubmenu(nb.id),
       },
-      { label: 'Delete', icon: ICON_TRASH, danger: true, action: async () => {
-        const { moveToTrash } = await import('@/lib/storage')
-        await moveToTrash('notebook', nb.id, nb.title)
-        removeNotebook(nb.id)
-        useAppStore.getState().persistNotebooks?.()
-      }},
+      { label: 'Delete', icon: ICON_TRASH, danger: true, action: () => deleteItems([nb.id]) },
     ]})
   }
   function showSbMenu(e, sb) {
@@ -2590,12 +2595,7 @@ export default function LibraryView() {
         label: 'Add to Collection', icon: ICON_COLLECT,
         submenu: makeCollectionSubmenu(sb.id),
       },
-      { label: 'Delete', icon: ICON_TRASH, danger: true, action: async () => {
-        const { moveToTrash } = await import('@/lib/storage')
-        await moveToTrash('sketchbook', sb.id, sb.title)
-        removeSketchbook(sb.id)
-        useAppStore.getState().persistSketchbooks?.()
-      }},
+      { label: 'Delete', icon: ICON_TRASH, danger: true, action: () => deleteItems([sb.id]) },
     ]})
   }
 
@@ -2605,10 +2605,7 @@ export default function LibraryView() {
       { label: 'Open',            icon: ICON_CARDS, action: () => openFlashcardDeck(deck) },
       { label: 'Open in New Tab', icon: ICON_NEWTAB,  action: () => openFlashcardDeckInNewTab(deck) },
       { label: 'Edit…',           icon: ICON_EDIT,   action: () => setEditDeck(deck) },
-      { label: 'Delete', icon: ICON_TRASH, danger: true, action: () => {
-        removeDeck(deck.id)
-        persistFlashcardDecks()
-      }},
+      { label: 'Delete', icon: ICON_TRASH, danger: true, action: () => deleteItems([deck.id]) },
     ]})
   }
 
@@ -2666,18 +2663,27 @@ export default function LibraryView() {
 
     if (!filtLib.length && !filtNbs.length && !filtSbs.length && !filtFds.length) return (
       <div className="lib-empty-state" style={{position:"absolute",inset:0,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:10}}>
-        <button className="lib-empty-plus" onClick={() => fileInputRef.current?.click()}>
+        <button className="lib-empty-plus" aria-label="Add to library" onClick={() => setAddOpen(true)}>
           <Plus size={28} strokeWidth={2.5} />
         </button>
-        <p className="lib-empty-hint">Right-click anywhere to add books,<br/>audiobooks, notebooks, or sketchbooks</p>
-        <p className="lib-empty-formats">.epub · .pdf · .mp3 · .m4b</p>
+        {tf === 'all' ? (
+          <>
+            <p className="lib-empty-hint">{colId ? 'This collection is empty.' : 'Your library is empty.'}<br/>Click + to add a book, audiobook, notebook or sketchbook.</p>
+            <p className="lib-empty-formats">Books: EPUB, PDF · Audiobooks: MP3, M4B, FLAC</p>
+          </>
+        ) : (
+          <>
+            <p className="lib-empty-hint">No {TYPE_FILTER_META[tf]?.label.toLowerCase()} here yet.</p>
+            <button className="lib-empty-link" onClick={() => setTypeFilter('all')}>Show all types</button>
+          </>
+        )}
       </div>
     )
+    // The ring itself is drawn on the cover only: [data-lit] in global.css.
+    const lit = (id) => dropId === id || newlyCreatedId === id || undefined
     const dragStyle = (id) => ({
       opacity: draggingId === id ? 0.35 : 1,
-      outline: dropId === id ? '2px solid var(--accent)' : newlyCreatedId === id ? '2px solid var(--accent)' : 'none',
-      boxShadow: dropId === id ? '0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent)' : newlyCreatedId === id ? '0 0 0 6px color-mix(in srgb, var(--accent) 22%, transparent)' : 'none',
-      outlineOffset: 2, borderRadius: 10, cursor: 'grab', userSelect: 'none',
+      cursor: 'grab', userSelect: 'none',
       transform: dropId === id ? 'scale(0.95)' : 'scale(1)',
       transition: 'transform 0.12s, box-shadow 0.12s, opacity 0.12s',
     })
@@ -2761,6 +2767,7 @@ export default function LibraryView() {
           data-drag-item={item.id} data-drag-type={dragType}
           onPointerDown={handleCardPointerDown}
           className={isSelected ? 'lib-card-selected' : undefined}
+          data-lit={lit(item.id)}
           style={dragStyle(item.id)}>
           {_type === 'audio'       && <AudiobookCard book={item} onOpen={hasSelection ? () => {} : openAudio} onMenu={showAudioMenu} />}
           {_type === 'book'        && <BookCard book={item} onOpen={hasSelection ? () => {} : openBook} onMenu={showBookMenu} />}
@@ -2784,21 +2791,15 @@ export default function LibraryView() {
                 <div key={deck.id}
                   data-drag-item={deck.id} data-drag-type="nb"
                   onPointerDown={e => { if (e.button !== 0 || e.target.closest('button')) return; e.preventDefault(); dragRef.current = { idx: i, type: 'nb', id: deck.id, title: deck.title, nbKind: 'flashcard', startX: e.clientX, startY: e.clientY, dragging: false } }}
-                  style={{ opacity: draggingId === deck.id ? 0.35 : 1, outline: dropId === deck.id ? '2px solid var(--accent)' : 'none', boxShadow: dropId === deck.id ? '0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent)' : 'none', outlineOffset: 2, borderRadius: 10, cursor: 'grab', userSelect: 'none', transform: dropId === deck.id ? 'scale(0.95)' : 'scale(1)', transition: 'transform 0.12s, box-shadow 0.12s, opacity 0.12s' }}>
+                  data-lit={dropId === deck.id || undefined}
+                  style={{ opacity: draggingId === deck.id ? 0.35 : 1, cursor: 'grab', userSelect: 'none', transform: dropId === deck.id ? 'scale(0.95)' : 'scale(1)', transition: 'transform 0.12s, box-shadow 0.12s, opacity 0.12s' }}>
                   <FlashcardDeckCard deck={deck} onOpen={openFlashcardDeck} onMenu={showDeckMenu} />
                 </div>
               ))}
             </div>
           ) : (
             <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:10,paddingTop:60,paddingBottom:40}}>
-              <button className="lib-empty-plus" onClick={() => {
-                const COLORS = ['#6b3fa0','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#2e7d32','#c0392b']
-                const deck = { id: makeId('deck'), title: 'Untitled Deck', cards: [], color: COLORS[Math.floor(flashcardDecks.length % COLORS.length)], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
-                addDeck(deck)
-                useAppStore.getState().persistFlashcardDecks?.()
-                openFlashcardDeck(deck)
-                useAppStore.setState({ pendingRename: { type: 'flashcard', item: deck } })
-              }}>
+              <button className="lib-empty-plus" title="New deck" onClick={() => startNewItem('flashcard', paneTabId)}>
                 <Plus size={28} strokeWidth={2.5} />
               </button>
               <p className="lib-empty-hint">No flashcard decks yet.<br/>Click + to create one.</p>
@@ -2851,7 +2852,8 @@ export default function LibraryView() {
               <div key={b.id}
                 data-drag-item={b.id} data-drag-type="book"
                 onPointerDown={e => { if (e.button !== 0 || e.target.closest('button')) return; e.preventDefault(); dragRef.current = { idx: i, type: 'book', id: b.id, title: b.title, startX: e.clientX, startY: e.clientY, dragging: false } }}
-                style={{ opacity: draggingId === b.id ? 0.35 : 1, outline: dropId === b.id ? '2px solid var(--accent)' : 'none', boxShadow: dropId === b.id ? '0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent)' : 'none', outlineOffset: 2, borderRadius: 10, cursor: 'grab', userSelect: 'none', transform: dropId === b.id ? 'scale(0.95)' : 'scale(1)', transition: 'transform 0.12s, box-shadow 0.12s, opacity 0.12s' }}>
+                data-lit={dropId === b.id || undefined}
+                  style={{ opacity: draggingId === b.id ? 0.35 : 1, cursor: 'grab', userSelect: 'none', transform: dropId === b.id ? 'scale(0.95)' : 'scale(1)', transition: 'transform 0.12s, box-shadow 0.12s, opacity 0.12s' }}>
                 <BookCard book={b} onOpen={openBook} onMenu={showBookMenu} />
               </div>
             )) : null}
@@ -2889,7 +2891,8 @@ export default function LibraryView() {
               <div key={b.id}
                 data-drag-item={b.id} data-drag-type="audio"
                 onPointerDown={e => { if (e.button !== 0 || e.target.closest('button')) return; e.preventDefault(); dragRef.current = { idx: i, type: 'audio', id: b.id, title: b.title, startX: e.clientX, startY: e.clientY, dragging: false } }}
-                style={{ opacity: draggingId === b.id ? 0.35 : 1, outline: dropId === b.id ? '2px solid var(--accent)' : 'none', boxShadow: dropId === b.id ? '0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent)' : 'none', outlineOffset: 2, borderRadius: 10, cursor: 'grab', userSelect: 'none', transform: dropId === b.id ? 'scale(0.95)' : 'scale(1)', transition: 'transform 0.12s, box-shadow 0.12s, opacity 0.12s' }}>
+                data-lit={dropId === b.id || undefined}
+                  style={{ opacity: draggingId === b.id ? 0.35 : 1, cursor: 'grab', userSelect: 'none', transform: dropId === b.id ? 'scale(0.95)' : 'scale(1)', transition: 'transform 0.12s, box-shadow 0.12s, opacity 0.12s' }}>
                 <AudiobookCard book={b} onOpen={openAudio} onMenu={showAudioMenu} />
               </div>
             )) : null}
@@ -2899,7 +2902,7 @@ export default function LibraryView() {
               <button className="lib-empty-plus" onClick={() => audioInputRef.current?.click()}>
                 <Plus size={28} strokeWidth={2.5} />
               </button>
-              <p className="lib-empty-hint">Right-click anywhere to add an audiobook,<br/>or click + above</p>
+              <p className="lib-empty-hint">No audiobooks yet.<br/>Click + to add one.</p>
               <p className="lib-empty-formats">.mp3 · .m4b · .m4a · .wav · .flac</p>
             </div>
           )}
@@ -2941,7 +2944,8 @@ export default function LibraryView() {
               <div key={item.id}
                 data-drag-item={item.id} data-drag-type="nb"
                 onPointerDown={e => { if (e.button !== 0 || e.target.closest('button')) return; e.preventDefault(); dragRef.current = { idx: i, type: 'nb', id: item.id, title: item.title, nbKind: item._kind, startX: e.clientX, startY: e.clientY, dragging: false } }}
-                style={{ opacity: draggingId === item.id ? 0.35 : 1, outline: dropId === item.id ? '2px solid var(--accent)' : 'none', boxShadow: dropId === item.id ? '0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent)' : 'none', outlineOffset: 2, borderRadius: 10, cursor: 'grab', userSelect: 'none', transform: dropId === item.id ? 'scale(0.95)' : 'scale(1)', transition: 'transform 0.12s, box-shadow 0.12s, opacity 0.12s' }}>
+                data-lit={dropId === item.id || undefined}
+                  style={{ opacity: draggingId === item.id ? 0.35 : 1, cursor: 'grab', userSelect: 'none', transform: dropId === item.id ? 'scale(0.95)' : 'scale(1)', transition: 'transform 0.12s, box-shadow 0.12s, opacity 0.12s' }}>
                 {item._kind === 'sketchbook'
                   ? <SketchbookCard sb={item} onOpen={openSketchbook} onMenu={showSbMenu} />
                   : item._kind === 'flashcard'
@@ -3039,7 +3043,7 @@ export default function LibraryView() {
                   { label: col.filter ? 'Edit Smart Filter' : 'Add Smart Filter', action: () => { setSmartFilterOpen(col.id); setSmartFilterField(col.filter?.field || 'format'); setSmartFilterValue(col.filter?.value || '') } },
                   ...(col.goal ? [{ label: 'Remove Reading Goal', action: () => { updateCollection(col.id, { goal: undefined }); persistCollections() } }] : []),
                   ...(col.filter ? [{ label: 'Remove Smart Filter', action: () => { updateCollection(col.id, { filter: undefined }); persistCollections() } }] : []),
-                  { label: 'Delete Collection', danger: true, action: () => { removeCollection(col.id); persistCollections(); setActiveCollection(col.parentId || null) } },
+                  { label: 'Delete Collection', danger: true, icon: ICON_TRASH, action: async () => { if (await deleteCollection(col.id)) setActiveCollection(col.parentId || null) } },
                 ]})
               }} style={{ width: 26, height: 26, borderRadius: 7, border: '1px solid var(--border)', background: 'none', color: 'var(--textDim)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <Ellipsis size={14} strokeWidth={2} />
@@ -3154,11 +3158,10 @@ export default function LibraryView() {
                       if (!e.target.closest('.book-cover, .notebook-cover, .audiobook-album-card')) return
                       dragRef.current = { idx: 0, type: dragType, id: item.id, title: item.title, nbKind, fromCol: col.id, startX: e.clientX, startY: e.clientY, dragging: false }
                     }}
+                    data-lit={dropId === item.id || undefined}
                     style={{
                       opacity: draggingId === item.id ? 0.35 : 1,
-                      outline: dropId === item.id ? '2px solid var(--accent)' : 'none',
-                      boxShadow: dropId === item.id ? '0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent)' : 'none',
-                      outlineOffset: 2, borderRadius: 10, cursor: 'grab', userSelect: 'none',
+                      cursor: 'grab', userSelect: 'none',
                       transform: dropId === item.id ? 'scale(0.95)' : 'scale(1)',
                       transition: 'transform 0.12s, box-shadow 0.12s, opacity 0.12s',
                     }}>
@@ -3221,7 +3224,7 @@ export default function LibraryView() {
                         })),
                     ],
                   },
-                  { label: 'Delete Collection', icon: ICON_TRASH, danger: true, action: () => { removeCollection(col.id); persistCollections() } },
+                  { label: 'Delete Collection', icon: ICON_TRASH, danger: true, action: () => deleteCollection(col.id) },
                 ]})
                 return (
                   <div key={col.id}
@@ -3254,10 +3257,9 @@ export default function LibraryView() {
                         const cr = ['0 0 4px 0','0 0 0 4px','0 4px 0 0','4px 0 0 0'][i]
                         const item = colItems[i]
                         if (!item) return <div key={i} style={{ background: 'var(--surfaceAlt)', borderRadius: cr }} />
-                        const [, c2] = generateCoverColor(item.title)
                         return item.coverDataUrl
                           ? <img key={i} src={item.coverDataUrl} alt="" draggable="false" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', borderRadius: cr }} />
-                          : <div key={i} style={{ position: 'relative', background: c2, borderRadius: cr, overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', padding: '4px 5px' }}>
+                          : <div key={i} style={{ position: 'relative', background: coverBackground(item), borderRadius: cr, overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', padding: '4px 5px' }}>
                               <div style={{ fontSize: 8, fontWeight: 700, color: 'rgba(255,255,255,0.88)', lineHeight: 1.2, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', textShadow: '0 1px 2px rgba(0,0,0,0.3)' }}>{item.title}</div>
                             </div>
                       }) : (
@@ -3313,11 +3315,9 @@ export default function LibraryView() {
               {/* New collection tile */}
               <div
                 onClick={() => {
-                  const newCol = { id: makeId('col'), name: 'New Collection', items: [], createdAt: new Date().toISOString() }
-                  addCollection(newCol)
-                  persistCollections()
+                  const newCol = createCollection()
                   setEditColId(newCol.id)
-                  setEditColName('New Collection')
+                  setEditColName(newCol.name)
                 }}
                 style={{ cursor: 'pointer', userSelect: 'none' }}
                 onMouseEnter={e => { const c = e.currentTarget.firstElementChild; c.style.borderColor = 'var(--accent)'; c.style.color = 'var(--accent)' }}
@@ -3339,11 +3339,7 @@ export default function LibraryView() {
           )}
           {!collections.length && (
             <div style={{position:"absolute",inset:0,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:10}}>
-              <button className="lib-empty-plus" onClick={() => {
-                const col = { id: makeId('col'), name: 'New Collection', items: [], createdAt: new Date().toISOString() }
-                addCollection(col)
-                persistCollections()
-              }}>
+              <button className="lib-empty-plus" title="New collection" onClick={() => createCollection()}>
                 <Plus size={28} strokeWidth={2.5} />
               </button>
               <p className="lib-empty-hint">Create a collection to organize your library</p>
@@ -3365,19 +3361,6 @@ export default function LibraryView() {
 
   return (
     <div className="view active" style={{ flexDirection: 'column' }} onClick={handleViewClick}>
-      <style>{`
-        .search-dropdown {
-          position: absolute; top: calc(100% + 6px); left: 0; right: 0;
-          background: color-mix(in srgb, var(--surfaceAlt) 78%, transparent);
-          backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-          border: 1px solid var(--border);
-          border-radius: 10px; overflow: hidden;
-          z-index: 9000;
-          max-height: 360px; overflow-y: auto;
-        }
-        /* .search-drop-* rules moved to global.css so the titlebar SearchDropdown
-           (mounted outside LibraryView) sizes covers correctly. */
-      `}</style>
       {/* Hidden inputs */}
       <input ref={fileInputRef}  type="file" accept=".epub,.epub3,.pdf,application/epub+zip" className="hidden-input" multiple onChange={handleBookFiles} />
       <input ref={audioInputRef} type="file" accept="audio/*" className="hidden-input" multiple onChange={handleAudioImport} />
@@ -3429,8 +3412,7 @@ export default function LibraryView() {
                     setBulkColPicker(false)
                     setSelectedIds(new Set())
                     setLastSelectedId(null)
-                    setToast({ message: `Added ${selectedIds.size} item${selectedIds.size > 1 ? 's' : ''} to ${col.name}` })
-                    setTimeout(() => setToast(null), 2500)
+                    showNotice({ message: `Added ${selectedIds.size} item${selectedIds.size > 1 ? 's' : ''} to ${col.name}` })
                   }} style={{
                     display: 'flex', alignItems: 'center', gap: 8, width: '100%',
                     padding: '7px 10px', background: 'none', border: 'none',
@@ -3448,14 +3430,11 @@ export default function LibraryView() {
                 <button onClick={() => {
                   const count = selectedIds.size
                   const ids = [...selectedIds]
-                  const newCol = { id: makeId('col'), name: 'New Collection', items: ids, color: '', createdAt: new Date().toISOString() }
-                  addCollection(newCol)
-                  persistCollections()
+                  createCollection({ items: ids })
                   setBulkColPicker(false)
                   setSelectedIds(new Set())
                   setLastSelectedId(null)
-                  setToast({ message: `Created collection with ${count} item${count > 1 ? 's' : ''}` })
-                  setTimeout(() => setToast(null), 2500)
+                  showNotice({ message: `Created collection with ${count} item${count > 1 ? 's' : ''}` })
                 }} style={{
                   display: 'flex', alignItems: 'center', gap: 8, width: '100%',
                   padding: '7px 10px', background: 'none', border: 'none',
@@ -3473,18 +3452,10 @@ export default function LibraryView() {
           </div>
           {/* Delete */}
           <button onClick={async () => {
-            const ids = [...selectedIds]
-            for (const id of ids) {
-              if (library.find(b => b.id === id)) removeBook(id)
-              else if (notebooks.find(n => n.id === id)) removeNotebook(id)
-              else if (sketchbooks.find(s => s.id === id)) removeSketchbook(id)
-            }
-            await persistLibrary()
-            await persistNotebooks()
-            setSelectedIds(new Set())
+            if (!(await deleteItems([...selectedIds]))) return
+            // Anything that couldn't be deleted stays selected.
+            setSelectedIds(prev => new Set([...prev].filter(findLibraryItem)))
             setLastSelectedId(null)
-            setToast({ message: `Deleted ${ids.length} item${ids.length > 1 ? 's' : ''}` })
-            setTimeout(() => setToast(null), 2500)
           }} style={{
             display: 'flex', alignItems: 'center', gap: 6,
             background: 'rgba(248,81,73,0.1)', border: '1px solid rgba(248,81,73,0.3)',
@@ -3633,45 +3604,17 @@ export default function LibraryView() {
           onRemove={async () => {
             const book = missingBookPrompt
             setMissingBookPrompt(null)
-            const { moveToTrash } = await import('@/lib/storage')
-            await moveToTrash('book', book.id, book.title, book)
-            removeBook(book.id)
-            persistLibrary()
+            await deleteItems([book.id], { skipConfirm: true })
           }} />
       )}
       {libMenu && (
         <AddPopup variant="fixed" x={libMenu.x} y={libMenu.y} onClose={() => setLibMenu(null)}
           onAddBook={() => fileInputRef.current?.click()}
           onAddAudio={() => audioInputRef.current?.click()}
-          onNewNotebook={() => {
-            const nb = { id: makeId('nb'), title: 'Untitled', wordCount: 0, createdAt: new Date().toISOString() }
-            addNotebook(nb); persistNotebooks()
-            if (activeCollectionId) { addToCollection(activeCollectionId, nb.id); persistCollections() }
-            setActiveNotebook(nb); setView('notebook')
-          }}
-          onNewSketchbook={() => {
-            const COLORS = ['#2d1b69','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#6b3fa0','#2e7d32']
-            const sb = { id: makeId('sb'), title: 'Untitled Sketch', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), coverColor: COLORS[Math.floor(sketchbooks.length % COLORS.length)] }
-            addSketchbook(sb); persistSketchbooks()
-            if (activeCollectionId) { addToCollection(activeCollectionId, sb.id); persistCollections() }
-            setActiveSketchbook(sb); setView('sketchbook')
-            useAppStore.setState({ pendingRename: { type: 'sketchbook', item: sb } })
-          }}
-          onNewFlashcardDeck={() => {
-            const COLORS = ['#6b3fa0','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#2e7d32','#c0392b']
-            const deck = { id: makeId('deck'), title: 'Untitled Deck', cards: [], color: COLORS[Math.floor(flashcardDecks.length % COLORS.length)], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
-            addDeck(deck); persistFlashcardDecks()
-            if (activeCollectionId) { addToCollection(activeCollectionId, deck.id); persistCollections() }
-            setActiveFlashcardDeck(deck); setView('flashcard')
-            useAppStore.setState({ pendingRename: { type: 'flashcard', item: deck } })
-          }}
-          onNewCollection={() => {
-            const col = { id: makeId('col'), name: 'New Collection', items: [], color: COLLECTION_COLORS[collections.length % COLLECTION_COLORS.length], createdAt: new Date().toISOString() }
-            addCollection(col)
-            persistCollections()
-            setActiveLibTab('collections')
-            if (paneTabId) useAppStore.getState().updateTab(paneTabId, { view: 'library', activeLibTab: 'collections' })
-          }}
+          onNewNotebook={() => createNotebook(paneTabId)}
+          onNewSketchbook={() => startNewItem('sketchbook', paneTabId)}
+          onNewFlashcardDeck={() => startNewItem('flashcard', paneTabId)}
+          onNewCollection={() => createCollection({ show: true, tabId: paneTabId })}
         />
       )}
       {/* Add popup — triggered by the empty-library "+", the "open-add"
@@ -3694,49 +3637,10 @@ export default function LibraryView() {
               onClose={() => setAddOpen(false)}
               onAddBook={() => fileInputRef.current?.click()}
               onAddAudio={() => audioInputRef.current?.click()}
-              onNewNotebook={() => {
-                const nb = { id: makeId('nb'), title: 'Untitled', wordCount: 0, createdAt: new Date().toISOString() }
-                addNotebook(nb); persistNotebooks()
-                if (activeCollectionId) { addToCollection(activeCollectionId, nb.id); persistCollections() }
-                setAddOpen(false)
-                if (openOnCreate) {
-                  setActiveNotebook(nb)
-                  if (paneTabId) useAppStore.getState().updateTab(paneTabId, { view: 'notebook', activeNotebook: nb })
-                  setView('notebook')
-                }
-              }}
-              onNewSketchbook={() => {
-                const COLORS = ['#2d1b69','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#6b3fa0','#2e7d32']
-                const sb = { id: makeId('sb'), title: 'Untitled Sketch', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), coverColor: COLORS[Math.floor(sketchbooks.length % COLORS.length)] }
-                addSketchbook(sb); persistSketchbooks()
-                if (activeCollectionId) { addToCollection(activeCollectionId, sb.id); persistCollections() }
-                setAddOpen(false)
-                if (openOnCreate) {
-                  setActiveSketchbook(sb)
-                  if (paneTabId) useAppStore.getState().updateTab(paneTabId, { view: 'sketchbook', activeSketchbook: sb })
-                  setView('sketchbook')
-                }
-                useAppStore.setState({ pendingRename: { type: 'sketchbook', item: sb } })
-              }}
-              onNewFlashcardDeck={() => {
-                const COLORS = ['#6b3fa0','#0d5eaf','#1a6b3a','#7a1f6e','#b91c1c','#1565c0','#2e7d32','#c0392b']
-                const deck = { id: makeId('deck'), title: 'Untitled Deck', cards: [], color: COLORS[Math.floor(flashcardDecks.length % COLORS.length)], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
-                addDeck(deck); persistFlashcardDecks()
-                if (activeCollectionId) { addToCollection(activeCollectionId, deck.id); persistCollections() }
-                setAddOpen(false)
-                if (openOnCreate) {
-                  setActiveFlashcardDeck(deck)
-                  if (paneTabId) useAppStore.getState().updateTab(paneTabId, { view: 'flashcard', activeFlashcardDeck: deck })
-                  setView('flashcard')
-                }
-                useAppStore.setState({ pendingRename: { type: 'flashcard', item: deck } })
-              }}
-              onNewCollection={() => {
-                const col = { id: makeId('col'), name: 'New Collection', items: [], color: COLLECTION_COLORS[collections.length % COLLECTION_COLORS.length], createdAt: new Date().toISOString() }
-                addCollection(col); persistCollections(); setActiveLibTab('collections')
-                if (paneTabId) useAppStore.getState().updateTab(paneTabId, { view: 'library', activeLibTab: 'collections' })
-                setAddOpen(false)
-              }}
+              onNewNotebook={() => { setAddOpen(false); createNotebook(paneTabId) }}
+              onNewSketchbook={() => { setAddOpen(false); startNewItem('sketchbook', paneTabId) }}
+              onNewFlashcardDeck={() => { setAddOpen(false); startNewItem('flashcard', paneTabId) }}
+              onNewCollection={() => { setAddOpen(false); createCollection({ show: true, tabId: paneTabId }) }}
             />
           </div>
         </div>
@@ -3757,16 +3661,12 @@ export default function LibraryView() {
             onOpenNotebook={nb => { openNotebook(nb); setSearch(''); window.dispatchEvent(new CustomEvent('gnos:mobile-search-query', { detail: '' })) }}
             onOpenSketchbook={sb => { openSketchbook(sb); setSearch(''); window.dispatchEvent(new CustomEvent('gnos:mobile-search-query', { detail: '' })) }}
             onDevCommand={cmd => { if (cmd === 'onboarding') setDevOnboardingOpen(true) }}
-            onOpenGraph={() => { openNewTab({ view: 'graph' }); setSearch('') }}
-            onOpenCalendar={() => { navigate({ view: 'calendar' }); setSearch('') }}
-            onOpenKanban={() => { navigate({ view: 'kanban' }); setSearch('') }}
             onReset={async () => { setArchivePath(''); setOnboardingComplete(false); await persistPreferences(); resetBaseDir() }}
+            onOpenPage={view => { view === 'graph' ? openNewTab({ view }) : navigate({ view }); setSearch('') }}
             onClose={() => { setSearch(''); window.dispatchEvent(new CustomEvent('gnos:mobile-search-query', { detail: '' })) }}
           />
         </div>
       )}
-
-      <Toast message={toast?.message} error={toast?.error} />
       {settingsOpen && <UniversalSettingsModal onClose={() => setSettingsOpen(false)} />}
       {profileOpen  && <ProfileModal  onClose={() => setProfileOpen(false)} />}
       {devOnboardingOpen && <DevOnboardingPreview onClose={() => setDevOnboardingOpen(false)} />}

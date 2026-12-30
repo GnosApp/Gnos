@@ -17,6 +17,7 @@
 // Background chapter scanning uses a separate hidden container (_scanEl) so it
 // never disturbs the visible strip.
 // ─────────────────────────────────────────────────────────────────────────────
+import { coverBackground, escapeHtml } from '@/lib/utils'
 
 import { markScanStep } from '@/lib/readerPerf'
 
@@ -45,10 +46,17 @@ let _chapterCache = {}   // { [chIdx]: { count, html } }
 
 // ── HTML builders ─────────────────────────────────────────────────────────────
 
+function coverHTML({ src, title, author }) {
+  if (src) return `<img src="${src}" alt="Book cover" class="cover-img">`
+  return `<div class="cover-img cover-generated" style="background:${coverBackground({ title })}">` +
+    `<div class="cover-generated-title">${escapeHtml(title || 'Untitled')}</div>` +
+    (author ? `<div class="cover-generated-author">${escapeHtml(author)}</div>` : '') + '</div>'
+}
+
 export function blocksToHTML(blocks) {
   return blocks.map(b => {
     if (!b?.text?.trim() && b?.type !== 'cover' && b?.type !== 'image') return ''
-    if (b.type === 'cover')      return `<img src="${b.src}" alt="Book cover" class="cover-img">`
+    if (b.type === 'cover')      return coverHTML(b)
     if (b.type === 'pdfPage')    return `<img src="${b.src}" alt="" class="pdf-page-img">`
     if (b.type === 'image')      return `<img src="${b.src}" alt="" class="epub-inline-img">`
     if (b.type === 'heading')    return `<h2>${b.text}</h2>`
@@ -62,7 +70,7 @@ export function setWordWrapEnabled(enabled) { _wrapWords = !!enabled }
 export function blocksToDisplayHTML(blocks) {
   return blocks.map(b => {
     if (!b?.text?.trim() && b?.type !== 'cover' && b?.type !== 'image') return ''
-    if (b.type === 'cover')      return `<img src="${b.src}" alt="Book cover" class="cover-img">`
+    if (b.type === 'cover')      return coverHTML(b)
     if (b.type === 'pdfPage')    return `<img src="${b.src}" alt="" class="pdf-page-img">`
     if (b.type === 'image')      return `<img src="${b.src}" alt="" class="epub-inline-img">`
     if (b.type === 'heading')    return `<h2>${b.text}</h2>`
@@ -147,6 +155,16 @@ export function buildPageStyles(prefs) {
       object-fit: contain;
       border-radius: 0;
     }
+    .col-container .cover-generated {
+      width: auto; aspect-ratio: 2 / 3; max-width: 100%; margin: 0 auto;
+      height: min(var(--col-h, 600px), 560px);
+      box-sizing: border-box; padding: 34px 28px 28px 50px; border-radius: 8px;
+      box-shadow: inset 24px 0 0 rgba(0,0,0,0.18);
+      font-family: 'Stack Sans Text', 'Switzer', system-ui, sans-serif;
+      color: #fff; text-align: left; text-indent: 0; overflow: hidden;
+    }
+    .cover-generated-title { font-size: 32px; font-weight: 800; line-height: 1.25; letter-spacing: 0.025em; overflow-wrap: break-word; }
+    .cover-generated-author { font-size: 15px; line-height: 1.4; opacity: 0.7; margin-top: 16px; }
     .col-container .epub-inline-img {
       width: 100%;
       max-height: var(--col-h, 600px);

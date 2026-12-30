@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import useAppStore from '@/store/useAppStore'
 import { loadPdfJs, openPdf } from '@/lib/pdfjs'
 import { dataUrlToBytes, loadPdfSourceBytes, savePdfEdits } from '@/lib/storage'
-import { generateCoverColor } from '@/lib/utils'
+import { coverBackground } from '@/lib/utils'
 import QuickAccess from '@/components/QuickAccess'
 import PdfThumbnailPanel from '@/components/pdf/PdfThumbnailPanel'
 import PdfOutlinePanel from '@/components/pdf/PdfOutlinePanel'
@@ -150,7 +150,6 @@ export default function PdfView() {
   const extraDocsRef  = useRef({}) // { [key]: pdfjs document }
   const extraBytesRef = useRef({}) // { [key]: Uint8Array }
 
-  const [c1, c2] = generateCoverColor(activeBook?.title || '')
   const bookId = activeBook?.id
   const currentSheet   = sheets[pageNum - 1] || null
   const currentPageKey = currentSheet ? sheetPageKey(currentSheet) : 'main:0'
@@ -1083,10 +1082,10 @@ export default function PdfView() {
 
           {loading && (
             <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', height:'100%', gap:20 }}>
-              <div style={{ width:140, height:190, borderRadius:8, overflow:'hidden', display:'flex', alignItems:'flex-end', padding:0, boxSizing:'border-box', boxShadow:'0 8px 32px rgba(0,0,0,0.3)', background:`linear-gradient(135deg,${c1},${c2})` }}>
+              <div style={{ width:140, height:190, borderRadius:8, overflow:'hidden', boxSizing:'border-box', boxShadow:'inset 10px 0 0 rgba(0,0,0,0.18), 0 8px 32px rgba(0,0,0,0.3)', background:coverBackground(activeBook || {}) }}>
                 {coverDataUrl
                   ? <img src={coverDataUrl} alt="" style={{ width:'100%', height:'100%', objectFit:'cover' }} />
-                  : <span style={{ color:'rgba(255,255,255,0.9)', fontSize:11, fontWeight:700, fontFamily:'Georgia,serif', lineHeight:1.3, padding:12 }}>{activeBook?.title}</span>
+                  : <div style={{ color:'#fff', fontSize:16, fontWeight:800, lineHeight:1.25, letterSpacing:'0.025em', overflowWrap:'break-word', padding:'18px 14px 14px 21px' }}>{activeBook?.title}</div>
                 }
               </div>
               <div style={{ display:'flex', alignItems:'center', gap:8, color:'var(--textDim)', fontSize:12 }}>

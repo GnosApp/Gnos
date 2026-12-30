@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Archive, Book, Layers, Link as LinkIcon, Music, NotebookText, SquarePen } from 'lucide-react'
 import useAppStore from '@/store/useAppStore'
+import { useEscape } from '@/lib/useEscape'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // AddPopup — the ONE "create new" popup for the whole app. Pass 2 of the
@@ -35,6 +36,7 @@ export function AddPopup({
   variant = 'down', x, y,
 }) {
   const ref = useRef()
+  useEscape(true, onClose)
   // 'up' only: two-phase render. SideNav's footer (this variant's one call
   // site) sits inside `.sidenav-panel`, which has `overflow: hidden` AND
   // `will-change: transform` — the same trap ContextMenu.jsx was explicitly
@@ -92,7 +94,7 @@ export function AddPopup({
   }, [variant, x, y])
 
   const choices = [
-    { icon: <Book size={16} strokeWidth={1.5} />, label: 'Book', sub: 'EPUB · TXT · PDF', action: onAddBook },
+    { icon: <Book size={16} strokeWidth={1.5} />, label: 'Book', sub: 'EPUB · PDF', action: onAddBook },
     { icon: <Music size={16} strokeWidth={1.5} />, label: 'Audiobook', sub: 'MP3 · M4B · FLAC', action: onAddAudio },
     { icon: <NotebookText size={16} strokeWidth={1.5} />, label: 'Notebook', sub: 'Markdown · live preview', action: onNewNotebook },
     { icon: <SquarePen size={16} strokeWidth={1.5} />, label: 'Sketchbook', sub: 'Excalidraw canvas', action: onNewSketchbook },

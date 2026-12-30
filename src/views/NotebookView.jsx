@@ -37,6 +37,10 @@ import { loadNotebookContent, saveNotebookContent, saveNotebookImage, getNoteboo
 import QuickAccess, { useTitlebarMeta } from '@/components/QuickAccess'
 import { EventModal } from '@/components/Calendar'
 import { useIsMobile } from '@/lib/useIsMobile'
+import { setSaveIcon } from '@/lib/saveIcon'
+import SaveFailedBar from '@/components/ui/SaveFailedBar'
+import { useEscape } from '@/lib/useEscape'
+import LoadFailed from '@/components/ui/LoadFailed'
 import { Slider } from '@/components/Controls'
 import { IconQuill, IconDefaults } from '@/components/icons'
 import {
@@ -138,6 +142,7 @@ const questionStoreApi = {
 
 function NbShareMenu({ noteTitle, notebookTitle, contentRef, previewHtml, sharing, guestCount, onStartLiveShare, onOpenLiveShare }) {
   const [open, setOpen] = useState(false)
+  useEscape(open, () => setOpen(false))
   const wrapRef = useRef(null)
   useEffect(() => {
     if (!open) return
@@ -232,6 +237,17 @@ function NbShareMenu({ noteTitle, notebookTitle, contentRef, previewHtml, sharin
 // ─────────────────────────────────────────────────────────────────────────────
 // NotebookView
 // ─────────────────────────────────────────────────────────────────────────────
+// Unsaved text while autosave is off. localStorage because writing it finishes
+// before the app can quit; a file write might not.
+const draftKey = id => `gnos_note_draft_${id}`
+const readDraft = id => {
+  try { return JSON.parse(localStorage.getItem(draftKey(id))) } catch { return null }
+}
+const writeDraft = (id, draft) => {
+  try { localStorage.setItem(draftKey(id), JSON.stringify(draft)) } catch { /* storage full */ }
+}
+const clearDraft = id => { try { localStorage.removeItem(draftKey(id)) } catch { /* unavailable */ } }
+
 export default function NotebookView() {
   const themeKey        = useAppStore(s => s.themeKey ?? 'dark')
   const paneTabId      = useContext(PaneContext)
@@ -258,13 +274,18 @@ export default function NotebookView() {
   const notebookId    = notebook?.id
   const notebookTitle = notebook?.title || ''
 
-  const [viewMode,  setVM]       = useState('live')
+  const [viewMode,  setVM]       = useState(() => useAppStore.getState().defaultViewMode || 'live')
+  const smartListContinuation = useAppStore(s => s.smartListContinuation)
+  const syntaxAutocomplete    = useAppStore(s => s.syntaxAutocomplete)
   const [content,   setContent]  = useState('')
   const [noteTitle, setTitle]    = useState('')
   const [loaded,    setLoaded]   = useState(false)
   // Non-fatal editor problems (load failure, widget extension crash → safe
   // mode). Rendered as a banner instead of the historical blank page.
   const [nbError,   setNbError]  = useState(null)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [coverImage,  setCoverImage]  = useState(null)
   const [coverPos,    setCoverPos]    = useState({ x: 50, y: 50 })
   const [coverScale,  setCoverScale]  = useState(1)   // zoom factor ≥ 1
@@ -318,7 +339,8 @@ export default function NotebookView() {
   const coverInputRef = useRef(null)
   const cmMods     = useRef(null)
   const saveTimer        = useRef(null)
-  const saveVisT         = useRef(null)
+  const viewingRef       = useRef(null)  // id of the note on screen; null once unmounted
+  const pendingSaveRef   = useRef(null)  // the autosave that hasn't run yet
   const contentRef       = useRef('')
   const titleRef         = useRef('')
   const lastSavedTextRef = useRef(null)
@@ -342,6 +364,7 @@ export default function NotebookView() {
   // editor means unsaved local edits, which must not be silently replaced.
   const syncedTextRef = useRef('')
   const lastAutoSnapRef = useRef(0)   // throttles periodic history snapshots
+  const scheduleSaveRef = useRef(null)
   const flushSaveRef = useRef(null) // set to flushSave; lets the disk watcher save without a forward ref
   const [extConflict, setExtConflict] = useState(null) // { text, title, mtimeMs } — legacy banner, unused since auto-fork
   // Timestamp set by DOM drop handler when it inserts an image; checked by the
@@ -418,9 +441,11 @@ export default function NotebookView() {
     let gone = false
     setLoaded(false)
     setNbError(null)
+    setSaveFailed(false)
+    setLoadFailed(false)
     const nb = notebook
     Promise.all([
-      loadNotebookContent(notebookId),
+      loadNotebookContent(notebookId, { strict: true }),
       nb ? getNotebookFolderPath(nb).catch(() => null) : Promise.resolve(null),
     ]).then(([raw, folderPath]) => {
       if (gone) return
@@ -438,9 +463,18 @@ export default function NotebookView() {
       let title = notebookTitle
       const hm  = text.match(/^# (.+)\n/)
       if (hm) { title = hm[1]; text = text.slice(hm[0].length) }
+      syncedTextRef.current = text
+      // Text typed with autosave off that never got saved (the app was quit).
+      const draft = readDraft(notebookId)
+      const restored = draft && draft.base === text && (draft.text !== text || draft.title !== title)
+      if (draft && !restored) {
+        // The note changed elsewhere since, so keep the draft in its history.
+        if (draft.base !== text) historySnapshot(notebookId, `# ${draft.title}\n${draft.text}`, 'auto')
+        clearDraft(notebookId)
+      }
+      if (restored) { text = draft.text; title = draft.title }
       titleRef.current = title; setTitle(title)
       contentRef.current = text; setContent(text)
-      syncedTextRef.current = text
       // Baseline snapshot on open, so History always has a recovery point rather
       // than nothing until the first 3-minute tick. Deduped by history.js.
       lastAutoSnapRef.current = Date.now()
@@ -458,22 +492,24 @@ export default function NotebookView() {
       }
       setCoverPos(nb?.coverPos || { x: 50, y: 50 })
       setCoverScale(nb?.coverScale ?? 1)
+      // Nothing to preview in an empty note — opening it read-only looks broken.
+      if (!text.trim()) setVM(m => m === 'preview' ? 'live' : m)
       setLoaded(true)
       loadedFor.current = notebookId
+      if (restored) {
+        scheduleSaveRef.current?.(text)
+        useAppStore.getState().showNotice({ message: 'Brought back changes you hadn’t saved' }, 4000)
+      }
     }).catch(err => {
-      // A rejected load used to leave the view blank FOREVER (setLoaded never
-      // fired). Fail into an empty editor + visible banner instead.
       if (gone) return
       console.error('[Notebook] content load failed:', err)
-      titleRef.current = notebookTitle; setTitle(notebookTitle)
-      contentRef.current = ''; setContent('')
+      // No editor at all: a blank one would autosave over the real note.
+      loadedFor.current = null
       setCoverImage(null)
-      setNbError(`Couldn't load this notebook's content (${err?.message || err}). Editing a blank copy — saving may fail.`)
-      setLoaded(true)
-      loadedFor.current = notebookId
+      setLoadFailed(true)
     })
     return () => { gone = true }
-  }, [notebookId, notebookTitle]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [notebookId, notebookTitle, loadAttempt]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── External edit sync ────────────────────────────────────────────────────
   // Adopt text written to this notebook's .md by something other than this
@@ -747,7 +783,8 @@ export default function NotebookView() {
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         drawSelection(), dropCursor(),
         indentOnInput(), bracketMatching(), history(),
-        langMd.markdown({ extensions: gfmExts }),
+        // lang-markdown binds its own list-continuing Enter unless told not to.
+        langMd.markdown({ extensions: gfmExts, addKeymap: smartListContinuation !== false }),
         // Wikilink dropdown (custom React-driven — bypasses CM6 autocompletion)
         ...safeExt('wiki-dropdown', () => makeWikiDropdownPlugin(cm, notebooks, library, sketchbooks, flashcardDecks, setWikiDrop, () => useAppStore.getState())),
         searchExt({ top: false }),
@@ -760,14 +797,14 @@ export default function NotebookView() {
         ...safeExt('inline-cmd', () => makeInlineCmdPlugin(cm, inlineCmdNavRef)),
         // {//} auto-close for inline-cmd spans
         ...safeExt('inline-cmd-close', () => makeInlineCmdCloseHandler(cm)),
-        ...safeExt('smart-enter', () => makeSmartEnter(cm)),
+        ...(smartListContinuation !== false ? safeExt('smart-enter', () => makeSmartEnter(cm)) : []),
         // Pair auto-wrap via input handler
-        ...safeExt('pair-input', () => makePairInputHandler(cm)),
+        ...(syntaxAutocomplete !== false ? safeExt('pair-input', () => makePairInputHandler(cm)) : []),
         // Ghost hint — Tab to accept, any other key dismisses
-        ...safeExt('ghost-hint', () => makeGhostHintPlugin(cm)),
+        ...(syntaxAutocomplete !== false ? safeExt('ghost-hint', () => makeGhostHintPlugin(cm)) : []),
         // Math.js inline calculator — shows result after `expr=`. Owns the
         // editor's SINGLE autocompletion(); the slash menu rides in as a source.
-        ...safeExt('math-calc', () => makeMathCalcPlugin(cm, viewMode === 'live' ? [makeSlashSource()] : [])),
+        ...safeExt('math-calc', () => makeMathCalcPlugin(cm, viewMode === 'live' && syntaxAutocomplete !== false ? [makeSlashSource()] : [])),
         // Live decorations (widgets, hiding syntax) — shared between live + preview
         ...(isLive ? safeExt('live-decorations', () => makeLivePlugin(cm, RangeSetBuilder, notebooks, library, sketchbooks, flashcardDecks, notebookDirRef.current, viewMode === 'preview', null, true, questionStoreApi,
           // Debounced persist — remembers which sections are folded so
@@ -1016,7 +1053,7 @@ export default function NotebookView() {
       if (cmRef.current) { cmRef.current.destroy(); cmRef.current = null }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoaded, viewMode, notebook?.id])
+  }, [isLoaded, viewMode, notebook?.id, smartListContinuation, syntaxAutocomplete])
 
   // ── Inline command dropdown detection ─────────────────────────────────────
   // useLayoutEffect fires after React's DOM mutations, before paint — exactly
@@ -1047,33 +1084,57 @@ export default function NotebookView() {
   }, [cursorPos]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Save ──────────────────────────────────────────────────────────────────
-  const animateSave = useCallback(() => {
-    // Split mode: target this pane's own save icon; else the global one.
-    const el = document.getElementById(paneChrome?.saveIconId || 'nb-save-icon')
-    if (!el) return
-    el.classList.remove('anim', 'vis', 'closing'); void el.offsetWidth
-    el.classList.add('anim', 'vis')
-    clearTimeout(saveVisT.current)
-    saveVisT.current = setTimeout(() => {
-      el.classList.remove('anim')
-      el.classList.add('closing')
-      saveVisT.current = setTimeout(() => el.classList.remove('vis', 'closing'), 450)
-    }, 600)
-  }, [paneChrome])
+  const saveIconId = paneChrome?.saveIconId
+  const animateSave = useCallback(() => setSaveIcon(saveIconId, 'saved'), [saveIconId])
+  // Nothing after a failed write may run: no tick, no "last saved" marker, and
+  // no fresh date in the library.
+  const reportSaveFailed = useCallback(() => {
+    setSaving(false)
+    setSaveIcon(saveIconId, 'failed')
+    // A last save can finish after the person has moved on; the bar can't show then.
+    if (viewingRef.current === notebook?.id) setSaveFailed(true)
+    else {
+      useAppStore.getState().showNotice({ message: `Couldn’t save your latest changes to “${notebook?.title || 'Untitled'}”.`, error: true }, 10000)
+    }
+  }, [saveIconId, notebook?.id, notebook?.title])
+  // Leaving a note saves it straight away. The timer used to run on after the
+  // next note had loaded and picked up *that* note's title, renaming this one.
+  useEffect(() => {
+    viewingRef.current = notebookId
+    return () => {
+      viewingRef.current = null
+      clearTimeout(saveTimer.current)
+      const pending = pendingSaveRef.current
+      pendingSaveRef.current = null
+      pending?.()
+    }
+  }, [notebookId])
 
   const doSave = useCallback(async (text, title) => {
-    if (!notebook) return
+    // Never write a note whose own text isn't what's in the editor.
+    if (!notebook || loadedFor.current !== notebook.id) return
+    // The refs below describe the note on screen. Read them before the first
+    // await, and only write them back while this note is still the one showing.
+    const stillHere = () => viewingRef.current === notebook.id
+    const mdPath = mdPathRef.current
+    const baseText = titleRef.current ? `# ${titleRef.current}\n${syncedTextRef.current}` : syncedTextRef.current
     // ── External reference — write straight back to the file; no notebook meta,
     // no folder, no wikilink propagation. Update the ref's title in the store.
     if (notebook._external || (typeof notebook.id === 'string' && notebook.id.startsWith('ext_'))) {
       setSaving(true)
-      await saveNotebookContent(notebook, title ? `# ${title}\n${text}` : text)
-      syncedTextRef.current = text
-      if (mdPathRef.current) diskMtimeRef.current = await getFileMtimeMs(mdPathRef.current)
+      const ok = await saveNotebookContent(notebook, title ? `# ${title}\n${text}` : text)
+      if (ok === false) { reportSaveFailed(); return }
+      if (stillHere()) {
+        setSaveFailed(false)
+        syncedTextRef.current = text
+        lastSavedTextRef.current = text
+        const mtime = mdPath ? await getFileMtimeMs(mdPath) : 0
+        if (mtime && stillHere()) diskMtimeRef.current = mtime
+      }
       const st = useAppStore.getState()
       if (title && title !== notebook.title) st.updateExternalRef?.(notebook.id, { title })
       st.persistExternalRefs?.()
-      lastSavedTextRef.current = text
+      clearDraft(notebook.id)
       setSaving(false); animateSave()
       return
     }
@@ -1082,14 +1143,13 @@ export default function NotebookView() {
     // version into its own note, then writes our edits here. Both are kept. We
     // only fast-path the "disk already equals what we're writing" case so an
     // identical save doesn't spuriously fork.
-    const mdPath = mdPathRef.current
     if (mdPath) {
       const mt = await getFileMtimeMs(mdPath)
       if (mt && mt > diskMtimeRef.current) {
         const disk = await readNotebookMdAt(mdPath)
         if (disk) {
           const ext = splitTitle(disk.text)
-          if (ext.text === text && ext.title === title) {
+          if (ext.text === text && ext.title === title && stillHere()) {
             diskMtimeRef.current = disk.mtimeMs   // identical — nothing to fork
           }
           // else: fall through — saveNotebookContent forks the external copy.
@@ -1113,23 +1173,26 @@ export default function NotebookView() {
     // changed underneath (Obsidian, another device via iCloud, a peer), storage
     // merges the two silently and hands back what it actually wrote.
     const full = title ? `# ${title}\n${text}` : text
-    const written = await saveNotebookContent(notebook, full, {
-      baseText: titleRef.current ? `# ${titleRef.current}\n${syncedTextRef.current}` : syncedTextRef.current,
-    })
-    // A merge means the file now holds more than we typed — adopt the result so
-    // the editor, the base, and disk all agree. Silent, per the design.
-    if (typeof written === 'string' && written !== full) {
-      const merged = splitTitle(written)
-      applyExternal(merged.text, merged.title, await getFileMtimeMs(mdPathRef.current))
-    } else {
-      syncedTextRef.current = text
-    }
-    if (mdPathRef.current) diskMtimeRef.current = await getFileMtimeMs(mdPathRef.current)
-    else {
-      // First save created the flat file/folder — resolve the path now so the watcher works
+    const written = await saveNotebookContent(notebook, full, { baseText })
+    if (written === false) { reportSaveFailed(); return }
+    if (stillHere()) {
+      setSaveFailed(false)
+      // A merge means the file now holds more than we typed — adopt the result so
+      // the editor, the base, and disk all agree. Silent, per the design.
+      if (typeof written === 'string' && written !== full) {
+        const merged = splitTitle(written)
+        const mtime = await getFileMtimeMs(mdPath)
+        if (stillHere()) applyExternal(merged.text, merged.title, mtime)
+      } else {
+        syncedTextRef.current = text
+      }
+      // Resolved again rather than reused: the first save creates the file, and
+      // a new title renames it. The disk watcher needs the current path.
       getNotebookMdPath(notebook).then(async p => {
+        const mtime = p ? await getFileMtimeMs(p) : 0
+        if (!stillHere()) return
         mdPathRef.current = p
-        diskMtimeRef.current = p ? await getFileMtimeMs(p) : 0
+        diskMtimeRef.current = mtime
       }).catch(() => {})
     }
     const wc = (text.match(/\b\w+\b/g) || []).length
@@ -1171,24 +1234,63 @@ export default function NotebookView() {
     updateNotebook(notebook.id, patch)
     useAppStore.getState().persistNotebooks?.()
     // Signal other tabs showing the same notebook to pull in the new content
-    lastSavedTextRef.current = text
+    if (stillHere()) lastSavedTextRef.current = text
+    clearDraft(notebook.id)
     useAppStore.getState().setNotebookContentCache?.(notebook.id, text)
     setSaving(false); animateSave()
-  }, [notebook, updateNotebook, animateSave, splitTitle])
+  }, [notebook, updateNotebook, animateSave, reportSaveFailed, splitTitle])
 
   const scheduleSave = useCallback(text => {
     clearTimeout(saveTimer.current)
     // Show save icon immediately so the user gets instant feedback
-    const el = document.getElementById(paneChrome?.saveIconId || 'nb-save-icon')
-    if (el && !el.classList.contains('vis')) {
-      el.classList.remove('anim', 'closing'); void el.offsetWidth
-      el.classList.add('vis')
+    setSaveIcon(saveIconId, 'saving')
+    const title = titleRef.current
+    const run = () => { pendingSaveRef.current = null; doSave(text, title) }
+    pendingSaveRef.current = run
+    if (useAppStore.getState().autosave === false) {
+      // Saved on ⌘S, on leaving the note, or on switching windows. The draft
+      // covers quitting in between.
+      const id = notebook?.id
+      const base = syncedTextRef.current
+      saveTimer.current = setTimeout(() => writeDraft(id, { base, text, title }), 300)
+      return
     }
-    saveTimer.current = setTimeout(() => doSave(text, titleRef.current), 800)
-  }, [doSave, paneChrome])
+    saveTimer.current = setTimeout(run, 800)
+  }, [doSave, saveIconId, notebook?.id])
+  scheduleSaveRef.current = scheduleSave
+
+  // Autosave off: switching to another window counts as finishing up.
+  useEffect(() => {
+    const onBlur = () => {
+      if (useAppStore.getState().autosave === false && pendingSaveRef.current) flushSaveRef.current?.()
+    }
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [])
+  // File ▸ Save, and ⌘S while the title has focus.
+  useEffect(() => {
+    if (!isActive) return
+    const h = () => flushSaveRef.current?.()
+    window.addEventListener('gnos:save-note', h)
+    return () => window.removeEventListener('gnos:save-note', h)
+  }, [isActive])
+
+  // The title wraps like a heading: grow the field to fit its text.
+  const titleInputRef = useRef(null)
+  useLayoutEffect(() => {
+    const el = titleInputRef.current
+    if (!el) return
+    const fit = () => { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px` }
+    fit()
+    let width = el.clientWidth
+    const obs = new ResizeObserver(() => { if (el.clientWidth !== width) { width = el.clientWidth; fit() } })
+    obs.observe(el)
+    return () => obs.disconnect()
+  }, [noteTitle, viewMode, isLoaded, nbFontSize])
 
   const flushSave = useCallback(() => {
     clearTimeout(saveTimer.current)
+    pendingSaveRef.current = null
     doSave(contentRef.current, titleRef.current)
   }, [doSave])
   flushSaveRef.current = flushSave
@@ -1668,11 +1770,11 @@ export default function NotebookView() {
       cursor: default; user-select: none; font-family: inherit;
     }
     .cm-due-badge.cm-due-today {
-      background: rgba(190,100,0,0.18); color: #b87000;
+      background: rgba(190,100,0,0.18); color: var(--dueText);
       border-color: rgba(190,100,0,0.42);
     }
     .cm-due-badge.cm-due-overdue {
-      background: rgba(200,30,30,0.18); color: #c02020;
+      background: rgba(200,30,30,0.18); color: var(--overdueText);
       border-color: rgba(200,30,30,0.42);
     }
     .cm-tag-badge {
@@ -2199,7 +2301,7 @@ export default function NotebookView() {
     .cm-task-modal-cancel:hover { background: var(--surfaceAlt); }
     .cm-task-modal-save {
       flex: 1; padding: 10px 16px; border-radius: 8px; border: none; background: var(--accent);
-      color: #fff; cursor: pointer; font-size: 13px; font-weight: 700; font-family: inherit;
+      color: var(--onAccent, #fff); cursor: pointer; font-size: 13px; font-weight: 700; font-family: inherit;
     }
     .cm-task-modal-save:disabled { background: var(--surfaceAlt); color: var(--textDim); cursor: default; opacity: .6; }
     .cm-task-modal-send {
@@ -2271,7 +2373,7 @@ export default function NotebookView() {
     .gnos-dtp-clear:hover { background: var(--surfaceAlt); color: var(--text); }
     .gnos-dtp-done {
       background: var(--accent); border: none; border-radius: 7px;
-      color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;
+      color: var(--onAccent, #fff); font-size: 12px; font-weight: 600; cursor: pointer;
       padding: 5px 18px; font-family: inherit; transition: opacity .1s;
     }
     .gnos-dtp-done:hover { opacity: .85; }
@@ -3021,7 +3123,7 @@ export default function NotebookView() {
     .nb-cover-picker-apply {
       background: var(--accent);
       border: none;
-      color: #fff;
+      color: var(--onAccent, #fff);
       border-radius: 6px;
       padding: 6px 18px;
       font-size: 13px;
@@ -3143,7 +3245,7 @@ export default function NotebookView() {
       flex-shrink: 0;
       background: var(--accent);
       border: none;
-      color: #fff;
+      color: var(--onAccent, #fff);
       border-radius: 5px;
       padding: 4px 9px;
       font-size: 12px;
@@ -3420,7 +3522,9 @@ export default function NotebookView() {
       )}
 
       {/* ── Main ──────────────────────────────────────────────────────────── */}
-      {!isLoaded ? (
+      {loadFailed ? (
+        <LoadFailed noun="note" onRetry={() => setLoadAttempt(n => n + 1)} onBack={() => useAppStore.getState().navigate({ view: 'library' })} />
+      ) : !isLoaded ? (
         <div style={{ flex:1, display:'flex', alignItems:'center', justifyContent:'center', gap:8, color:'var(--textDim)', fontSize:13 }}>
           <div className="spinner" />Loading…
         </div>
@@ -3524,10 +3628,10 @@ export default function NotebookView() {
                   </div>
                 )
               ) : (
-                <input value={noteTitle}
-                  onChange={e => { const t=e.target.value; setTitle(t); titleRef.current=t; scheduleSave(contentRef.current) }}
+                <textarea value={noteTitle} rows={1} ref={titleInputRef} aria-label="Note title"
+                  onChange={e => { const t=e.target.value.replace(/\s*\n\s*/g, ' '); setTitle(t); titleRef.current=t; scheduleSave(contentRef.current) }}
                   placeholder="Title…"
-                  style={{ width:'100%', background:'none', border:'none', outline:'none', fontFamily:"'Stack Sans Text','Switzer','Satoshi',sans-serif", fontSize:'1.7em', fontWeight:700, color:'var(--text)', lineHeight:1.1, padding:0, caretColor:'var(--accent)' }}
+                  style={{ width:'100%', background:'none', border:'none', outline:'none', fontFamily:"'Stack Sans Text','Switzer','Satoshi',sans-serif", fontSize:'1.7em', fontWeight:700, color:'var(--text)', lineHeight:1.2, padding:0, caretColor:'var(--accent)', display:'block', resize:'none', overflow:'hidden' }}
                   onKeyDown={e => { if(e.key==='Enter'){e.preventDefault();cmRef.current?.focus()} }}
                 />
               )}
@@ -3540,6 +3644,7 @@ export default function NotebookView() {
             </div>
           )}
           {/* CodeMirror — mounted in all modes; read-only + live decorations in preview */}
+          {saveFailed && <SaveFailedBar onRetry={flushSave} />}
           {nbError && (
             <div style={{
               display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
@@ -4468,7 +4573,7 @@ function NotebookBacklinksPanel({ notebook, notebooks, onClose }) {
                           <span style={{ fontSize:12, color:'var(--text)', fontWeight:500, flex:1, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{nb.title}</span>
                           <div style={{ display:'flex', gap:4, flexShrink:0 }}>
                             {dueLabel
-                              ? <span style={{ fontSize:10, padding:'1px 5px', borderRadius:4, background:'var(--surface)', border:'1px solid var(--border)', color: dueState === 'overdue' ? '#c02020' : '#b87000' }}>{dueLabel}</span>
+                              ? <span style={{ fontSize:10, padding:'1px 5px', borderRadius:4, background:'var(--surface)', border:'1px solid var(--border)', color: dueState === 'overdue' ? 'var(--overdueText)' : 'var(--dueText)' }}>{dueLabel}</span>
                               : tags?.map(t => (
                                   <span key={t} style={{ fontSize:10, padding:'1px 5px', borderRadius:4, background:'var(--surface)', border:'1px solid var(--border)', color:'var(--textDim)' }}>{t}</span>
                                 ))

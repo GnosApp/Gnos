@@ -340,10 +340,10 @@ export function tryDateMath(expr) {
     // next/last week/month/year
     if (s === 'next week') { const d = new Date(today); d.setDate(d.getDate() + 7); return d }
     if (s === 'last week') { const d = new Date(today); d.setDate(d.getDate() - 7); return d }
-    if (s === 'next month') { const d = new Date(today); d.setMonth(d.getMonth() + 1); return d }
-    if (s === 'last month') { const d = new Date(today); d.setMonth(d.getMonth() - 1); return d }
-    if (s === 'next year') { const d = new Date(today); d.setFullYear(d.getFullYear() + 1); return d }
-    if (s === 'last year') { const d = new Date(today); d.setFullYear(d.getFullYear() - 1); return d }
+    if (s === 'next month') return addMonths(today, 1)
+    if (s === 'last month') return addMonths(today, -1)
+    if (s === 'next year') return addMonths(today, 12)
+    if (s === 'last year') return addMonths(today, -12)
     // time: "9am", "9:30am", "14:30"
     const timeM = s.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/)
     if (timeM) {
@@ -374,6 +374,15 @@ export function tryDateMath(expr) {
     return null
   }
 
+  // Whole months, staying in the target month: Jan 31 + 1 month is Feb 28.
+  function addMonths(d, n) {
+    const r = new Date(d), day = r.getDate()
+    r.setDate(1)
+    r.setMonth(r.getMonth() + n)
+    r.setDate(Math.min(day, new Date(r.getFullYear(), r.getMonth() + 1, 0).getDate()))
+    return r
+  }
+
   function applyDur(d, sign, n, unit) {
     const r = new Date(d)
     const u = normUnit(unit)
@@ -382,8 +391,8 @@ export function tryDateMath(expr) {
     else if (u === 'hour') r.setHours(r.getHours() + sign * n)
     else if (u === 'day') r.setDate(r.getDate() + sign * n)
     else if (u === 'week') r.setDate(r.getDate() + sign * n * 7)
-    else if (u === 'month') r.setMonth(r.getMonth() + sign * n)
-    else if (u === 'year') r.setFullYear(r.getFullYear() + sign * n)
+    else if (u === 'month') return addMonths(d, sign * n)
+    else if (u === 'year') return addMonths(d, sign * n * 12)
     return r
   }
 

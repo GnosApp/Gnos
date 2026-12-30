@@ -4,9 +4,11 @@
 // "Undo") without changing anything for the existing message-only callers.
 export default function Toast({ message, error, actionLabel, onAction }) {
   if (!message) return null
+  // Only messages about work still going on ("Importing…") get the spinner.
+  const busy = !error && message.endsWith('…')
   return (
-    <div className={`toast${error ? ' error' : ''}`} style={{ zIndex: 'var(--z-toast)', display: 'flex', alignItems: 'center', gap: 10 }}>
-      {!error && <div className="spinner" />}
+    <div role={error ? 'alert' : 'status'} className={`toast${error ? ' error' : ''}`} style={{ zIndex: 'var(--z-toast)', display: 'flex', alignItems: 'center', gap: 10 }}>
+      {busy && <div className="spinner" />}
       <span>{message}</span>
       {actionLabel && onAction && (
         <button onClick={onAction}

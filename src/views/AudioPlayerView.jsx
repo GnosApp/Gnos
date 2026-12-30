@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import useAppStore from '@/store/useAppStore'
 import { useIsActiveTab } from '@/lib/useIsActiveTab'
 import { loadAudioChapter, loadSingleAudioData, addReadingMinutes } from '@/lib/storage'
-import { generateSilkCover } from '@/lib/utils'
+import { coverBackground } from '@/lib/utils'
 import QuickAccess from '@/components/QuickAccess'
 import { Slider } from '@/components/Controls'
 import { TITLEBAR_H } from '@/App'
-import { getGlobalAudio } from '@/lib/globalAudio'
+import { getGlobalAudio, getAudioTrack, setAudioTrack, saveAudioPosition } from '@/lib/globalAudio'
+import { useEscape } from '@/lib/useEscape'
+import { useIsMobile } from '@/lib/useIsMobile'
 import { BookHeadphones, CircleAlert, Gauge, List, Moon, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Volume2 } from 'lucide-react'
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
@@ -27,7 +29,7 @@ export default function AudioPlayerView() {
   const chapCacheRef = useRef({})
 
   const [chapIdx,   setChapIdx]   = useState(0)
-  const [speed,     setSpeed]     = useState(1)
+  const [speed,     setSpeed]     = useState(() => useAppStore.getState().defaultPlaybackSpeed || 1)
   const [playing,   setPlaying]   = useState(false)
   const [progress,  setProgress]  = useState(0)   // 0–1
   const [timeCur,   setTimeCur]   = useState('0:00')
@@ -35,10 +37,12 @@ export default function AudioPlayerView() {
   const [volume,    setVolume]    = useState(1)
   const [audioError, setAudioError] = useState(null)
   const [showSettings, setShowSettings] = useState(false)
-  const [chapOpen, setChapOpen] = useState(true)
+  const isMobile = useIsMobile()
+  const [chapOpen, setChapOpen] = useState(() => !isMobile && (book?.audioChapters?.length || 0) > 1)
 
   const chapIdxRef = useRef(0)
-  const speedRef    = useRef(1)
+  const speedRef    = useRef(speed)
+  const loadToken   = useRef(0)
   const chapPanelRef = useRef(null)
   const chapToggleRef = useRef(null)
   chapIdxRef.current = chapIdx
@@ -57,18 +61,45 @@ export default function AudioPlayerView() {
       }
     }
     chapCacheRef.current = {}
-    const startIdx = book.currentChapter || 0
-    setChapIdx(startIdx)
-    setSpeed(1)
-    loadAndPlayChapter(startIdx, false)
+    setChapOpen(!isMobile && (book.audioChapters?.length || 0) > 1)
+
+    // Coming back to the book that is already loaded: carry on, don't restart it.
+    const audio = audioRef.current
+    const track = getAudioTrack()
+    if (track?.id === book.id && audio.src) {
+      setChapIdx(track.chapter)
+      chapIdxRef.current = track.chapter
+      setSpeed(audio.playbackRate)
+      speedRef.current = audio.playbackRate
+      setPlaying(!audio.paused)
+      if (isFinite(audio.duration) && audio.duration) {
+        setProgress(audio.currentTime / audio.duration)
+        setTimeCur(fmt(audio.currentTime))
+        setTimeDur(fmt(audio.duration))
+      }
+      return
+    }
+
+    const st = useAppStore.getState()
+    const startSpeed = st.defaultPlaybackSpeed || 1
+    speedRef.current = startSpeed
+    setSpeed(startSpeed)
+    // The open tab holds a copy of the book from when it was opened, so read
+    // the position from the library.
+    const saved = st.rememberPosition === false ? null : st.library.find(b => b.id === book.id) || book
+    const lastIdx = Math.max(0, (book.audioChapters?.length || 1) - 1)
+    loadAndPlayChapter(Math.min(saved?.currentChapter || 0, lastIdx), false, saved?.currentPage || 0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book?.id])
 
-  async function loadAndPlayChapter(idx, autoplay = true) {
+  async function loadAndPlayChapter(idx, autoplay = true, startAt = 0) {
     const audio = audioRef.current
     const book = useAppStore.getState().activeAudioBook
     if (!audio || !book) return
 
+    const token = ++loadToken.current
+    saveAudioPosition()
+    setAudioTrack(null)
     audio.pause()
     setPlaying(false)
     setProgress(0)
@@ -142,13 +173,21 @@ export default function AudioPlayerView() {
       }
     }
 
+    if (token !== loadToken.current) return   // another chapter was picked meanwhile
     if (!src) {
       console.warn('[AudioPlayer] No audio source found for book', book.id)
-      setAudioError('Audio file not found in storage. This can happen when the app is used offline or the audio data exceeded storage limits. Please re-import the audio file.')
+      setAudioError(true)
       return
     }
     setAudioError(null)
 
+    audio.addEventListener('loadedmetadata', () => {
+      if (token !== loadToken.current) return
+      // Finished last time — start the chapter again instead of opening at its end.
+      if (startAt > 0 && !(audio.duration - startAt < 5)) audio.currentTime = startAt
+      setAudioTrack({ id: book.id, chapter: idx })
+      saveAudioPosition()
+    }, { once: true })
     audio.src = src
     audio.playbackRate = speedRef.current
 
@@ -171,7 +210,6 @@ export default function AudioPlayerView() {
       audio.play().catch(err => console.warn('[AudioPlayer] play() failed:', err))
     }
 
-    useAppStore.getState().updateBookProgress(book.id, idx, 0)
     useAppStore.getState().setMiniAudioBook(book)
     useAppStore.getState().setMiniAudioTitle(book.title || '')
   }
@@ -350,6 +388,7 @@ export default function AudioPlayerView() {
     return () => clearInterval(interval)
   }, [playing])
 
+  useEscape(showSettings, () => setShowSettings(false))
   // ── Close settings on outside click ───────────────────────────────────────
   useEffect(() => {
     if (!showSettings) return
@@ -365,6 +404,9 @@ export default function AudioPlayerView() {
   useEffect(() => {
     if (!chapOpen) return
     const h = (e) => {
+      // With room to spare the panel sits beside the player and covers nothing,
+      // so pressing Play shouldn't put it away.
+      if (window.innerWidth >= 900) return
       if (chapPanelRef.current?.contains(e.target)) return
       if (chapToggleRef.current?.contains(e.target)) return
       setChapOpen(false)
@@ -379,7 +421,7 @@ export default function AudioPlayerView() {
     window.addEventListener('gnos:audio-cmd', h)
     return () => window.removeEventListener('gnos:audio-cmd', h)
   }, [])
-  const silkBg   = generateSilkCover(book?.title || '')
+  const plainCover = coverBackground(book || {})
   const hasCover = !!book?.coverDataUrl
 
   const chapName = isMulti
@@ -478,7 +520,7 @@ export default function AudioPlayerView() {
         </div>
       </QuickAccess>
 
-      <div className="ap-layout" style={{ flex: 1, overflow: 'hidden' }}>
+      <div className={`ap-layout${chapOpen ? ' ap-chapters-open' : ''}`} style={{ flex: 1, overflow: 'hidden' }}>
 
         {/* ── Chapters sidebar — toggled from the quick-access strip ── */}
         {chapOpen && (
@@ -510,7 +552,7 @@ export default function AudioPlayerView() {
                   onClick={() => loadAndPlayChapter(i, true)}>
                   <span className="ap-chap-num">{i + 1}</span>
                   <span className="ap-chap-name">{c.title || `Chapter ${i + 1}`}</span>
-                  {i === chapIdx && (
+                  {i === chapIdx && playing && (
                     <span className="ap-chap-playing">
                       <span className="ap-chap-bar" />
                       <span className="ap-chap-bar" />
@@ -522,11 +564,13 @@ export default function AudioPlayerView() {
                 <button className="ap-chap-item active">
                   <span className="ap-chap-num">1</span>
                   <span className="ap-chap-name">{book.title || 'Track'}</span>
-                  <span className="ap-chap-playing">
-                    <span className="ap-chap-bar" />
-                    <span className="ap-chap-bar" />
-                    <span className="ap-chap-bar" />
-                  </span>
+                  {playing && (
+                    <span className="ap-chap-playing">
+                      <span className="ap-chap-bar" />
+                      <span className="ap-chap-bar" />
+                      <span className="ap-chap-bar" />
+                    </span>
+                  )}
                 </button>
               )}
             </div>
@@ -547,7 +591,7 @@ export default function AudioPlayerView() {
               <div style={{ fontSize: 12, color: 'var(--text)', lineHeight: 1.5 }}>
                 <strong style={{ display: 'block', marginBottom: 2 }}>Audio not available</strong>
                 <span style={{ color: 'var(--textDim)' }}>
-                  Audio files only stay available for the session they were imported in. Re-import to listen again.
+                  Gnos couldn’t find this audio file in your archive. It may have been moved or still be syncing. If it’s gone, import it again.
                 </span>
               </div>
             </div>
@@ -559,7 +603,7 @@ export default function AudioPlayerView() {
               {hasCover
                 ? <img src={book.coverDataUrl} alt="" style={{ width:'100%',height:'100%',objectFit:'cover',borderRadius:10 }} />
                 : <div className="ap-cover-placeholder"
-                    style={{ width:'100%',height:'100%',background:silkBg,borderRadius:10,display:'flex',alignItems:'center',justifyContent:'center' }}>
+                    style={{ width:'100%',height:'100%',background:plainCover,borderRadius:10,display:'flex',alignItems:'center',justifyContent:'center' }}>
                     <BookHeadphones size={68} strokeWidth={3.4} color="#ffffff" />
                   </div>
               }

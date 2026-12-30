@@ -228,7 +228,7 @@ function IconButton({ onClick, title, badge, active, children }) {
       {badge > 0 && (
         <span style={{
           position: 'absolute', top: -3, right: -3, minWidth: 14, height: 14, padding: '0 3px', borderRadius: 7,
-          background: 'var(--accent)', color: '#fff', fontSize: 9.5, fontWeight: 700, lineHeight: '14px', textAlign: 'center',
+          background: 'var(--accent)', color: 'var(--onAccent, #fff)', fontSize: 9.5, fontWeight: 700, lineHeight: '14px', textAlign: 'center',
         }}>
           {badge}
         </span>
@@ -468,7 +468,7 @@ function SessionEndScreen({ noteText, assets, reason }) {
       </p>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
         <button onClick={download} disabled={state === 'saving'} style={{
-          padding: '9px 16px', borderRadius: 7, border: 'none', background: 'var(--accent)', color: '#fff',
+          padding: '9px 16px', borderRadius: 7, border: 'none', background: 'var(--accent)', color: 'var(--onAccent, #fff)',
           fontSize: 13.5, fontWeight: 600, cursor: state === 'saving' ? 'wait' : 'pointer',
         }}>
           {state === 'saving' ? 'Saving…' : assetEntries.length ? 'Download .zip' : 'Download .md'}

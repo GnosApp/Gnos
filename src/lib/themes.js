@@ -63,6 +63,19 @@ export const BUILT_IN_THEMES = {
   },
 }
 
+/** Text colour for things filled with the accent: white, unless the accent is
+ *  too light to carry it (Sunset's orange, a pale custom accent). */
+function onAccent(hex) {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '')
+  if (!m) return '#ffffff'
+  const [r, g, b] = m.slice(1).map(h => {
+    const c = parseInt(h, 16) / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  })
+  const contrastWithWhite = 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05)
+  return contrastWithWhite >= 3 ? '#ffffff' : '#1a1206'
+}
+
 export function applyTheme(themeKey, customThemes = {}) {
   const all = { ...BUILT_IN_THEMES, ...customThemes }
   const theme = all[themeKey] || BUILT_IN_THEMES.dark
@@ -70,6 +83,7 @@ export function applyTheme(themeKey, customThemes = {}) {
   Object.entries(theme).forEach(([key, val]) => {
     if (typeof val === 'string') root.style.setProperty(`--${key}`, val)
   })
+  root.style.setProperty('--onAccent', onAccent(theme.accent))
   // Mirror to localStorage (synchronous) so main.jsx can paint the chosen theme
   // BEFORE React mounts — kills the flash of default dark on cold start.
   // Preserve prior cached customThemes when this call didn't carry any, so a bare

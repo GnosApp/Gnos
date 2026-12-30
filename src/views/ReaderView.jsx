@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback, useContext, useMemo } from 'react'
+import { useEscape } from '@/lib/useEscape'
 import useAppStore, { useAppStoreShallow } from '@/store/useAppStore'
 import { PaneContext } from '@/lib/PaneContext'
 import { useIsActiveTab } from '@/lib/useIsActiveTab'
 import { useIsMobile } from '@/lib/useIsMobile'
 import { loadBookContent, addReadingMinutes, loadNotebookContent, saveNotebookContent, getJSON, setJSON, getLocalJSON, setLocalJSON } from '@/lib/storage'
 import QuickAccess, { useTitlebarMeta } from '@/components/QuickAccess'
-import { generateCoverColor } from '@/lib/utils'
+import { coverBackground } from '@/lib/utils'
 import {
   ensurePageStyle, setupColumns, renderChapterContent, revealContent,
   measurePageCount, showPage, trimContainerWidth, invalidateCache,
@@ -672,7 +673,7 @@ export default function ReaderView() {
 
       const coverChapter = {
         title: '_cover_',
-        blocks: [{ type: 'cover', text: '', src: activeBook.coverDataUrl || '' }],
+        blocks: [{ type: 'cover', text: '', src: activeBook.coverDataUrl || '', title: activeBook.title, author: activeBook.author }],
       }
       const allChapters = [coverChapter, ...rawChapters]
       chaptersRef.current = allChapters
@@ -821,6 +822,7 @@ export default function ReaderView() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isActive, settingsOpen, dropdownOpen])
 
+  useEscape(settingsOpen || dropdownOpen || reviewOpen, () => { setSettingsOpen(false); setDropdownOpen(false); setReviewOpen(false) })
   // ── Close panels on outside click ────────────────────────────────────────
   useEffect(() => {
     if (!settingsOpen && !dropdownOpen && !reviewOpen) return
@@ -1418,7 +1420,7 @@ export default function ReaderView() {
     const section = `${markerStart}\n${buildHighlightsMarkdown(book, hls, `[[${book.title}]] — Highlights`)}\n${markerEnd}`
 
     try {
-      const existing = await loadNotebookContent(nbId) || ''
+      const existing = await loadNotebookContent(nbId, { strict: true }) || ''
       let updated
       if (existing.includes(markerStart)) {
         const startIdx = existing.indexOf(markerStart)
@@ -1428,7 +1430,7 @@ export default function ReaderView() {
       } else {
         updated = (existing ? existing.trimEnd() + '\n\n' : '') + section
       }
-      await saveNotebookContent(notebook, updated)
+      if ((await saveNotebookContent(notebook, updated)) === false) throw new Error('note write failed')
       setToast(`Saved to "${nbTitle}"`)
       setTimeout(() => setToast(null), 2500)
     } catch (err) {
@@ -1800,6 +1802,8 @@ export default function ReaderView() {
     return () => card.removeEventListener('click', handleHlClick)
   }, [])
 
+  useEscape(!!wordMenu, () => { setWordMenu(null); setWordMenuColorPick(false); setPendingHL(null) })
+  useEscape(!!defPopup, () => setDefPopup(null))
   // Close word menu on outside click
   useEffect(() => {
     if (!wordMenu) return
@@ -1845,7 +1849,6 @@ export default function ReaderView() {
     : (displayInChap > 1 ? ((curPageInChap - 1) / (displayInChap - 1)) * 100 : 0)
   const isCover        = chapters[curChapter]?.title === '_cover_'
   const chapterTitle   = isCover ? 'Cover' : (chapters[curChapter]?.title || '')
-  const [c1, c2]       = activeBook ? generateCoverColor(activeBook.title) : ['#1a1a2e', '#16213e']
 
   // Chapter dropdown lives inside the title-bar search bar
   useTitlebarMeta(chapters.length > 0 ? {
@@ -2262,8 +2265,8 @@ export default function ReaderView() {
             {activeBook?.coverDataUrl
               ? <img src={activeBook.coverDataUrl} alt=""
                   style={{ maxWidth: 220, maxHeight: 300, objectFit: 'contain', borderRadius: 8, boxShadow: '0 8px 40px rgba(0,0,0,0.35)' }} />
-              : <div style={{ width: 160, height: 220, borderRadius: 8, background: `linear-gradient(135deg,${c1},${c2})`, boxShadow: '0 8px 40px rgba(0,0,0,0.3)', display: 'flex', alignItems: 'flex-end', padding: 14, boxSizing: 'border-box' }}>
-                  <span style={{ color: 'rgba(255,255,255,0.9)', fontSize: 13, fontWeight: 700, fontFamily: 'Georgia,serif', lineHeight: 1.3 }}>{activeBook?.title}</span>
+              : <div style={{ width: 160, height: 220, borderRadius: 8, background: coverBackground(activeBook || {}), boxShadow: 'inset 11px 0 0 rgba(0,0,0,0.18), 0 8px 40px rgba(0,0,0,0.3)', padding: '20px 16px 16px 24px', overflow: 'hidden', boxSizing: 'border-box' }}>
+                  <div style={{ color: '#fff', fontSize: 18, fontWeight: 800, lineHeight: 1.25, letterSpacing: '0.025em', overflowWrap: 'break-word' }}>{activeBook?.title}</div>
                 </div>
             }
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--textDim)', fontSize: 12 }}>

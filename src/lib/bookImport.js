@@ -10,6 +10,7 @@ import { openPdf } from '@/lib/pdfjs'
 import { parseEpub } from '@/lib/epubParser'
 import { saveBookContent, saveAudiobookMeta, writeAudioFile } from '@/lib/storage'
 import { readFileAsDataURL } from '@/lib/utils'
+import { friendlyImportError } from '@/lib/importErrors'
 import { extractEmbeddedCover } from '@/lib/audioTags'
 
 // ── Book ID generator ─────────────────────────────────────────────────────────
@@ -80,7 +81,10 @@ export async function importBooks(files) {
           await firstPage.render({ canvas: offscreen, canvasContext: octx, viewport: thumbVp }).promise
           coverDataUrl = offscreen.toDataURL('image/jpeg', 0.9)
           pdfDoc.destroy()
-        } catch { /* non-fatal — cover stays null */ }
+        } catch (err) {
+          // A missing cover is fine; a file that isn't a PDF at all is not.
+          if (err?.name === 'InvalidPDFException') throw err
+        }
       }
 
       const id = makeBookId('book')
@@ -98,7 +102,7 @@ export async function importBooks(files) {
       added.push(bookEntry)
     } catch (err) {
       console.error('Book import error:', err)
-      errors.push(`"${file.name}" — ${err.message || 'unknown error'}`)
+      errors.push(friendlyImportError(err, file.name))
     }
   }
   return { added, errors }

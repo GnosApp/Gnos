@@ -96,16 +96,44 @@ async function keyToPath(key) {
 
 // ── Core storage API ──────────────────────────────────────────────────────────
 
+// Files that exist but couldn't be read (still syncing, damaged). The app runs
+// on defaults for them, so a plain save would replace the real data with
+// nearly nothing. The first save moves the original aside instead.
+const unreadableFiles = new Map() // path → null, or the move in progress
+
+function markUnreadable(path) {
+  if (path && !unreadableFiles.has(path)) unreadableFiles.set(path, null)
+}
+
+async function keepUnreadableOriginal(path) {
+  if (!unreadableFiles.has(path)) return
+  let moving = unreadableFiles.get(path)
+  if (!moving) {
+    moving = (async () => {
+      if (!(await exists(path))) return
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
+      const kept = path.replace(/\.json$/, `.unreadable-${stamp}.json`)
+      await rename(path, kept)
+      console.warn('[storage] kept an unreadable file as', kept)
+      window.dispatchEvent(new CustomEvent('gnos:unreadable-file', { detail: { name: kept.split(/[\\/]/).pop() } }))
+    })()
+    unreadableFiles.set(path, moving)
+  }
+  try { await moving; unreadableFiles.delete(path) }
+  catch (err) { unreadableFiles.set(path, null); throw err } // the save fails, the file stays
+}
+
 const storage = {
   async get(key) {
+    let filePath
     const _t0 = window.__perfTask ? performance.now() : 0
     try {
-      const filePath = await keyToPath(key)
+      filePath = await keyToPath(key)
       const fileExists = await exists(filePath)
       if (!fileExists) return null
       const value = await readTextFile(filePath)
-      return { key, value }
-    } catch { return null }
+      return { key, value, path: filePath }
+    } catch { markUnreadable(filePath); return null }
     finally {
       if (_t0) window.__perfTask(`read:${key.replace(/[0-9a-f_]{8,}/gi, '*')}`, performance.now() - _t0)
     }
@@ -118,6 +146,7 @@ const storage = {
     try {
       const filePath = await keyToPath(key)
       const str = typeof value === 'string' ? value : JSON.stringify(value)
+      await keepUnreadableOriginal(filePath)
       await writeTextFile(filePath, str)
       return true
     } catch (err) {
@@ -273,180 +302,140 @@ async function _findFolderById(parentDir, id) {
   return null
 }
 
+// Ids deleted during this session. A debounced autosave can still fire after its
+// note or sketch was deleted; without this guard that save would write the file
+// back and the deleted item would return.
+const _deletedIds = new Set()
+
+/** Send files to the OS Trash. Never deletes: if the Trash can't take them this
+ *  throws and the files stay where they are. `primary` is the item's main file;
+ *  when that one has already gone, a failure on a leftover file isn't fatal. */
+async function _trashPaths(paths, primary = paths[0]) {
+  const present = []
+  for (const p of paths) if (await exists(p)) present.push(p)
+  if (!present.length) return 0
+  try {
+    await invoke('move_to_trash', { paths: present })
+  } catch (err) {
+    if (!present.includes(primary) || (await exists(primary))) throw err
+    console.warn('[Gnos] some leftover files could not be moved to the Trash', err)
+  }
+  return present.length
+}
+
+/** Trash one flat, index-backed file (note or sketch) and build its undo. */
+async function _trashIndexed(id, entry, targetPath, canRestore, removeIndex, patchIndex) {
+  let text = null
+  if (canRestore && (await exists(targetPath))) text = await readTextFile(targetPath).catch(() => null)
+  const trashed = await _trashPaths([targetPath])
+  _deletedIds.add(id)
+  await removeIndex(id)
+  const restore = text == null ? null : async () => {
+    // Something else may have taken the name since — never overwrite it.
+    const m = targetPath.match(/^(.*?)(\.[^./\\]+)$/)
+    const f = entry.file.match(/^(.*?)(\.[^./\\]+)$/)
+    let path = targetPath, file = entry.file, n = 2
+    while (await exists(path)) {
+      path = `${m[1]} ${n}${m[2]}`; file = `${f[1]} ${n}${f[2]}`; n++
+    }
+    await writeTextFile(path, text)
+    _deletedIds.delete(id)
+    await patchIndex(id, { ...entry, file })
+  }
+  return { ok: true, trashed, restore }
+}
+
 /**
- * Move an item's on-disk content folder into the trash directory and write a manifest.
- * For audiobooks, keyed-store audio payload (which can be 100s of MB) is deleted
- * immediately — it is too large to keep in trash.
+ * Move an item's files to the OS Trash.
+ *
+ * Resolves to `{ ok: true, trashed, restore }` — `trashed` counts the files
+ * moved (0 when the item had none on disk) and `restore`, when present, puts
+ * the item back. Resolves to `{ ok: false, error }` when the Trash refused the
+ * files; they are left untouched, so the caller must keep the item too.
  * @param {'book'|'audio'|'notebook'|'sketchbook'} type
  * @param {string} id
- * @param {string} title
- * @param {object} [bookObj]  Full book object — needed for audio payload cleanup.
+ * @param {object} [bookObj]  Full book object — needed to locate books and audio.
  */
-export async function moveToTrash(type, id, title, bookObj = null) {
+export async function moveToTrash(type, id, bookObj = null) {
   try {
-    // Flat notebook — trash the single .md file and drop its index entry.
     if (type === 'notebook') {
-      try {
-        const idx = await loadNotebooksIndex()
-        if (idx[id]?.file) {
-          const entry = idx[id]
-          // folderNote (A91) — trash the whole folder (images/ and all), not
-          // just the .md inside it.
-          const targetPath = entry.folderNote
-            ? await join(await getBaseDir(), _splitIndexPath(entry.file).dir)
-            : await _resolveIndexPath(entry.file)
-          if (await exists(targetPath)) {
-            try { await invoke('move_to_trash', { paths: [targetPath] }) }
-            catch { try { await remove(targetPath, entry.folderNote ? { recursive: true } : undefined) } catch { /* non-fatal */ } }
-          }
-          await _removeNbIndex(id)
-          return targetPath
-        }
-      } catch { /* fall through to folder handling */ }
+      const entry = (await loadNotebooksIndex())[id]
+      if (entry?.file) {
+        // folderNote (A91) — trash the whole folder (images/ and all), not
+        // just the .md inside it. No text snapshot can restore that.
+        const target = entry.folderNote
+          ? await join(await getBaseDir(), _splitIndexPath(entry.file).dir)
+          : await _resolveIndexPath(entry.file)
+        return await _trashIndexed(id, entry, target, !entry.folderNote, _removeNbIndex, _patchNbIndex)
+      }
     }
-    // Flat sketchbook — trash the single .excalidraw file and drop its index entry.
     if (type === 'sketchbook') {
-      try {
-        const idx = await loadSketchesIndex()
-        if (idx[id]?.file) {
-          const flatPath = await _resolveSkPath(idx[id].file)
-          if (await exists(flatPath)) {
-            try { await invoke('move_to_trash', { paths: [flatPath] }) }
-            catch { try { await remove(flatPath) } catch { /* non-fatal */ } }
-          }
-          await _removeSkIndex(id)
-          return flatPath
-        }
-      } catch { /* fall through to folder handling */ }
-    }
-    // Audio — flat, resolved deterministically from the book object (the
-    // folder/file name is a pure function of title/author, and title isn't
-    // user-editable for audio, so this is stable — no meta.json to scan for
-    // any more; library.json is already the sole meta source of truth).
-    if (type === 'audio') {
-      try {
-        await removeSharedCover(id)
-        if (bookObj) {
-          if (bookObj.format === 'audiofolder') {
-            const dir = await getAudioBookDir(bookObj)
-            if (await exists(dir)) {
-              try { await invoke('move_to_trash', { paths: [dir] }) }
-              catch (err) { console.warn('[Gnos] move_to_trash failed for audio folder, removing directly', err); await remove(dir, { recursive: true }).catch(() => {}) }
-            }
-          } else {
-            const flatPath = await getAudioFlatPath(bookObj)
-            const target = (await exists(flatPath))
-              ? flatPath
-              // Not yet migrated this session — fall back to its legacy folder.
-              : await join(await getAudioDir(), sanitizeFolderName(bookFolderName(bookObj)))
-            if (await exists(target)) {
-              try { await invoke('move_to_trash', { paths: [target] }) }
-              catch (err) { console.warn('[Gnos] move_to_trash failed for audio file, removing directly', err); await remove(target, { recursive: true }).catch(() => {}) }
-            }
-          }
-        }
-        // Keyed-store audio payload is too large to keep; delete it immediately.
-        if (bookObj?.format === 'audiofolder' && bookObj?.audioChapters) {
-          for (let i = 0; i < bookObj.audioChapters.length; i++) {
-            await storage.delete(`audiochap_${id}_${i}`)
-          }
-          await storage.delete(`audiochaps_${id}`)
-        } else {
-          await storage.delete(`audiodata_${id}`)
-        }
-      } catch (err) { console.warn('[Gnos] audio moveToTrash failed', err) }
-      return true
-    }
-
-    // Book — flat, resolved deterministically from the book object (same
-    // reasoning as audio: title isn't user-editable, so name-derivation is
-    // stable and no meta.json scan is needed). Falls back to the legacy
-    // named folder / oldest chunked keyed-store shape if not yet migrated.
-    if (type === 'book') {
-      try {
-        await removeSharedCover(id)
-        const booksDir = await getBooksDir()
-        if (bookObj) {
-          // Check every possible flat shape — pdf, kept epub (A86), or the
-          // older content.json-only epub — whichever exists gets trashed.
-          // Collection-aware (A96): resolves inside bookObj.collection's
-          // folder if it has one, books/ otherwise.
-          const flatDir = await getBookBaseDir(bookObj)
-          const exts = bookObj.format === 'pdf' ? ['pdf'] : ['epub', 'content.json']
-          const toTrash = []
-          for (const ext of exts) {
-            const p = await join(flatDir, _bookFlatName(bookObj, ext))
-            if (await exists(p)) toTrash.push(p)
-          }
-          if (toTrash.length) {
-            try { await invoke('move_to_trash', { paths: toTrash }) }
-            catch (err) {
-              console.warn('[Gnos] move_to_trash failed for book file(s), removing directly', err)
-              for (const p of toTrash) await remove(p).catch(() => {})
-            }
-          }
-          if (bookObj.format === 'epub') await _removeEpubCache(id)
-        }
-        // Legacy named folder (not yet migrated) — id-scanned, since bookObj
-        // may be unavailable at some call sites.
-        const legacyFolder = await _findFolderById(booksDir, id)
-        if (legacyFolder && (await exists(legacyFolder))) {
-          try {
-            const trashed = await invoke('move_to_trash', { paths: [legacyFolder] })
-            if (!Array.isArray(trashed) || trashed.length === 0) await _stripMeta(legacyFolder)
-          } catch (err) { console.warn('[Gnos] move_to_trash failed for legacy book folder, stripping meta', err); await _stripMeta(legacyFolder) }
-        }
-        // Oldest legacy — chunked keyed store.
-        await storage.delete(`book_${id}_data`)
-        await storage.delete(`book_${id}_chunks`)
-        for (let ci = 0; ci < 200; ci++) {
-          const key = `book_${id}_chunk_${ci}`
-          const filePath = await keyToPath(key)
-          if (!(await exists(filePath))) break
-          await remove(filePath)
-        }
-      } catch (err) { console.warn('[Gnos] book moveToTrash failed', err) }
-      return true
-    }
-
-    // Locate the item's content folder on disk.
-    let contentFolder = null
-    try {
-      if (type === 'notebook')   contentFolder = await _findFolderById(await getNotebooksDir(), id)
-      else if (type === 'sketchbook') contentFolder = await _findFolderById(await getSketchesDir(), id)
-    } catch { /* folder lookup failed — non-fatal */ }
-
-    // Move the whole folder to the OS Trash — recoverable in Finder, and truly
-    // gone from the archive (no in-app trash/ dir left cluttering the folder,
-    // no orphaned .md for syncNotebooksFromDisk to resurrect).
-    if (contentFolder && (await exists(contentFolder))) {
-      try {
-        const trashed = await invoke('move_to_trash', { paths: [contentFolder] })
-        if (!Array.isArray(trashed) || trashed.length === 0) {
-          // Command ran but nothing was trashed — fall back to removing meta.json
-          // so the item can't reappear on the next scan.
-          await _stripMeta(contentFolder)
-        }
-      } catch (trashErr) {
-        console.warn('[Gnos] move_to_trash failed, stripping meta so it stays deleted', trashErr)
-        await _stripMeta(contentFolder)
+      const entry = (await loadSketchesIndex())[id]
+      if (entry?.file) {
+        return await _trashIndexed(id, entry, await _resolveSkPath(entry.file), true, _removeSkIndex, _patchSkIndex)
       }
     }
 
-    return contentFolder || true
-  } catch (err) {
-    console.warn('[Gnos] moveToTrash failed:', err)
-    return null
-  }
-}
+    const paths = []
+    // Audio — resolved deterministically from the book object (title isn't
+    // user-editable for audio, so the name is stable).
+    if (type === 'audio') {
+      if (bookObj?.format === 'audiofolder') {
+        paths.push(await getAudioBookDir(bookObj))
+      } else if (bookObj) {
+        const flatPath = await getAudioFlatPath(bookObj)
+        paths.push((await exists(flatPath))
+          ? flatPath
+          // Not yet migrated this session — fall back to its legacy folder.
+          : await join(await getAudioDir(), sanitizeFolderName(bookFolderName(bookObj))))
+      }
+      // Oldest legacy — payload in the keyed store. May be the only copy.
+      for (let i = 0; i < (bookObj?.audioChapters?.length || 0); i++) {
+        paths.push(await keyToPath(`audiochap_${id}_${i}`))
+      }
+      paths.push(await keyToPath(`audiochaps_${id}`), await keyToPath(`audiodata_${id}`))
+    }
 
-/** Remove a folder's meta.json so loadNotebooksMeta / loadLibrary won't resurrect
- *  it — the fallback when the OS-trash move itself fails. */
-async function _stripMeta(folder) {
-  try {
-    const metaPath = await join(folder, 'meta.json')
-    if (await exists(metaPath)) await remove(metaPath)
-  } catch { /* non-fatal */ }
+    // Book — same deterministic resolution. Every possible flat shape is
+    // checked: pdf, kept epub (A86), or the older content.json-only epub.
+    // Collection-aware (A96) via getBookBaseDir.
+    if (type === 'book') {
+      if (bookObj) {
+        const flatDir = await getBookBaseDir(bookObj)
+        for (const ext of bookObj.format === 'pdf' ? ['pdf'] : ['epub', 'content.json']) {
+          paths.push(await join(flatDir, _bookFlatName(bookObj, ext)))
+        }
+      }
+      const legacyFolder = await _findFolderById(await getBooksDir(), id)
+      if (legacyFolder) paths.push(legacyFolder)
+      // Oldest legacy — chunked keyed store.
+      paths.push(await keyToPath(`book_${id}_data`), await keyToPath(`book_${id}_chunks`))
+      for (let ci = 0; ci < 200; ci++) {
+        const p = await keyToPath(`book_${id}_chunk_${ci}`)
+        if (!(await exists(p))) break
+        paths.push(p)
+      }
+    }
+
+    // Notes and sketches that predate the flat index — a folder, or a keyed file.
+    if (type === 'notebook' || type === 'sketchbook') {
+      const folder = await _findFolderById(type === 'notebook' ? await getNotebooksDir() : await getSketchesDir(), id)
+      if (folder) paths.push(folder)
+      paths.push(await keyToPath(`${type}_${id}`))
+    }
+
+    let primary = null
+    for (const p of paths) if (await exists(p)) { primary = p; break }
+    const trashed = primary ? await _trashPaths(paths, primary) : 0
+    _deletedIds.add(id)
+    // Only derived files from here on — both are rebuilt from the source.
+    if (type === 'audio' || type === 'book') await removeSharedCover(id)
+    if (type === 'book' && bookObj?.format === 'epub') await _removeEpubCache(id)
+    return { ok: true, trashed, restore: null }
+  } catch (error) {
+    console.warn('[Gnos] moveToTrash failed:', error)
+    return { ok: false, error }
+  }
 }
 
 // One-shot migration of the old in-archive trash to the OS Trash. Runs on
@@ -521,7 +510,10 @@ export async function getJSON(key, fallback = null) {
   const raw = result.value ?? result
   try {
     return typeof raw === 'string' ? JSON.parse(raw) : raw
-  } catch { return fallback }
+  } catch {
+    if (raw.trim()) markUnreadable(result.path)
+    return fallback
+  }
 }
 
 export async function setJSON(key, value) {
@@ -1036,10 +1028,12 @@ export async function ensureCollectionFolder(name, oldName = null) {
       if (old && (await exists(old)) && !(await exists(dir))) {
         await rename(old, dir)
         await _repointIndexDir(sanitizeFolderName(oldName), sanitizeFolderName(name))
+        await _repointSketchDir(sanitizeFolderName(oldName), sanitizeFolderName(name))
         return sanitizeFolderName(name)
       }
     }
     if (!(await exists(dir))) await mkdir(dir, { recursive: true })
+    await _setCollectionIgnored(name, false)
     return sanitizeFolderName(name)
   } catch (err) { console.warn('[Gnos] ensureCollectionFolder failed', err); return null }
 }
@@ -1054,6 +1048,58 @@ async function _repointIndexDir(oldDir, newDir) {
     if (dir === oldDir) { idx[id] = { ...e, file: `${newDir}/${name}` }; changed = true }
   }
   if (changed) await saveNotebooksIndex(idx)
+}
+
+async function _repointSketchDir(oldDir, newDir) {
+  const idx = await loadSketchesIndex()
+  let changed = false
+  for (const [id, e] of Object.entries(idx)) {
+    if (!e?.file) continue
+    const { dir, name } = _splitSkPath(e.file)
+    if (dir === oldDir) { idx[id] = { ...e, file: `${newDir}/${name}` }; changed = true }
+  }
+  if (changed) await saveSketchesIndex(idx)
+}
+
+/** The folder a collection name maps to, for comparing names. Two collections
+ *  with the same key would share one folder on disk. */
+export function collectionFolderKey(name) {
+  return sanitizeFolderName(name || '').toLowerCase()
+}
+/** True when a collection can't use this name: the app keeps its own files in
+ *  a folder called that, or nothing is left once illegal characters go. */
+export function isReservedCollectionName(name) {
+  const key = collectionFolderKey(name)
+  return !key || key.startsWith('.') || RESERVED_DIRS.has(key)
+}
+
+// Folders whose collection was deleted while they still held files we don't
+// manage. Without this the next launch would turn them into collections again.
+const IGNORED_COLLECTIONS_KEY = 'ignored_collection_folders'
+async function _setCollectionIgnored(name, ignored) {
+  const key = collectionFolderKey(name)
+  const list = await getJSON(IGNORED_COLLECTIONS_KEY, []).catch(() => [])
+  const has = Array.isArray(list) && list.includes(key)
+  if (has === ignored) return
+  const base = Array.isArray(list) ? list : []
+  await setJSON(IGNORED_COLLECTIONS_KEY, ignored ? [...base, key] : base.filter(k => k !== key))
+}
+
+/** Remove a deleted collection's folder if nothing is left in it. Call after
+ *  its items have been moved out. Resolves to true when the folder is gone. */
+export async function removeCollectionFolder(name) {
+  try {
+    const dir = await getCollectionDir(name)
+    if (!dir || !(await exists(dir))) return true
+    const left = (await readDir(dir)).filter(e => e.name && e.name !== '.DS_Store')
+    if (left.length) { await _setCollectionIgnored(name, true); return false }
+    await invoke('move_to_trash', { paths: [dir] })
+    return true
+  } catch (err) {
+    console.warn('[Gnos] removeCollectionFolder failed', err)
+    await _setCollectionIgnored(name, true).catch(() => {})
+    return false
+  }
 }
 
 /**
@@ -1749,22 +1795,30 @@ export async function readExternalFile(path) {
   try { return { text: await readTextFile(path), mtimeMs: await getFileMtimeMs(path) } } catch { return null }
 }
 
-export async function loadNotebookContent(id) {
+/**
+ * @param {string} id
+ * @param {{strict?: boolean}} [opts] strict: throw when the note's file exists
+ *   but can't be read. Anything that goes on to SAVE the note must pass this —
+ *   otherwise an unreadable note looks empty and the save wipes the original.
+ */
+export async function loadNotebookContent(id, { strict = false } = {}) {
   // External reference — read the original file by absolute path.
   if (typeof id === 'string' && id.startsWith('ext_')) {
     const p = await _externalPath(id)
-    if (p) { try { return await readTextFile(p) } catch { return '' } }
+    if (p) { try { return await readTextFile(p) } catch (err) { if (strict) throw err; return '' } }
+    if (strict) throw new Error('This linked file is no longer in your list')
     return ''
   }
   // Flat note (central index) — read the single .md directly.
+  let foundFile = false
   try {
     await getNotebooksDir()
     const idx = await loadNotebooksIndex()
     if (idx[id]?.file) {
       const p = await _resolveIndexPath(idx[id].file)
-      if (await exists(p)) return await readTextFile(p)
+      if (await exists(p)) { foundFile = true; return await readTextFile(p) }
     }
-  } catch { /* fall through to folder */ }
+  } catch (err) { if (strict && foundFile) throw err /* else fall through to folder */ }
   // Try named folder next
   try {
     const notebooksDir = await getNotebooksDir()
@@ -1777,19 +1831,24 @@ export async function loadNotebookContent(id) {
         if (meta.id === id) {
           const mdPath = await join(notebooksDir, entry.name, `${entry.name}.md`)
           if (await exists(mdPath)) {
+            foundFile = true
             return await readTextFile(mdPath)
           }
           // Fallback: any .md file in the folder
           const folderEntries = await readDir(await join(notebooksDir, entry.name))
           const mdFile = folderEntries.find(e => e.name?.endsWith('.md'))
           if (mdFile) {
+            foundFile = true
             return await readTextFile(await join(notebooksDir, entry.name, mdFile.name))
           }
           return ''
         }
       }
     }
-  } catch (err) { console.debug('[Gnos] loadNotebookContent named folder failed', err) }
+  } catch (err) {
+    if (strict && foundFile) throw err
+    console.debug('[Gnos] loadNotebookContent named folder failed', err)
+  }
   // Legacy: JSON-wrapped string
   const raw = await getJSON(`notebook_${id}`, '')
   return typeof raw === 'string' ? raw : (raw?.content ?? '')
@@ -1850,6 +1909,10 @@ export async function saveNotebookContent(notebookOrId, content, opts = {}) {
   const notebook = typeof notebookOrId === 'object' ? notebookOrId : null
   const mdContent = typeof content === 'string' ? content : (content?.content ?? '')
   const baseText = typeof opts.baseText === 'string' ? opts.baseText : null
+  if (_deletedIds.has(id)) return true
+  // Set once we know this note already has a file. A failed write must then
+  // report failure: the keyed fallback below is never read back for it.
+  let hasFile = false
 
   // ── External reference — write straight back to the original file path ──
   if (id && id.startsWith('ext_')) {
@@ -1878,6 +1941,7 @@ export async function saveNotebookContent(notebookOrId, content, opts = {}) {
     // ── FLAT note (central index) — write the single .md, update the index ──
     const idx = await loadNotebooksIndex()
     if (idx[id]) {
+      hasFile = true
       const entry = idx[id]
       let fileName = entry.file
       if (entry.folderNote) {
@@ -1944,6 +2008,7 @@ export async function saveNotebookContent(notebookOrId, content, opts = {}) {
       if (await exists(metaPath)) {
         const meta = JSON.parse(await readTextFile(metaPath))
         if (meta.id === id) {
+          hasFile = true
           const mdPath = await join(notebooksDir, entry.name, `${entry.name}.md`)
           let folderWrite = mdContent      // replaced by the merged text if disk changed
           // ── Conflict-safe save ──────────────────────────────────────────
@@ -2002,7 +2067,8 @@ export async function saveNotebookContent(notebookOrId, content, opts = {}) {
     const base = notebook ?? { id, title: (notebook?.title || id) }
     await _patchNbIndex(id, { ...base, id, file: fileName, contentSyncedAt: syncedAt })
     return true
-  } catch (err) { console.debug('[Gnos] saveNotebookContent flat/folder write failed', err) }
+  } catch (err) { console.warn('[Gnos] saveNotebookContent flat/folder write failed', err) }
+  if (hasFile) return false
   return setJSON(`notebook_${id}`, content)
 }
 
@@ -2289,12 +2355,10 @@ export async function saveBookContent(book, chapters, epubBytes) {
     // is just a one-paragraph placeholder (PdfView renders the real file
     // live) — nothing worth persisting there.
     const pdfSrc = book.pdfDataUrl || book.rawDataUrl
-    if (pdfSrc) {
-      try {
-        const bytes = dataUrlToBytes(pdfSrc)
-        if (bytes) await writeFile(await join(booksDir, _bookFlatName(book, 'pdf')), bytes)
-      } catch { /* non-fatal — viewer falls back to the in-memory copy this session */ }
-    }
+    // A failure here must reach the importer: swallowing it reported "Added 1
+    // book" for a PDF that was gone after the next restart.
+    const bytes = pdfSrc ? dataUrlToBytes(pdfSrc) : null
+    if (bytes) await writeFile(await join(booksDir, _bookFlatName(book, 'pdf')), bytes)
   } else if (book.format === 'epub' && epubBytes) {
     const epubPath = await join(booksDir, _bookFlatName(book, 'epub'))
     await writeFile(epubPath, epubBytes)
@@ -3531,11 +3595,13 @@ export async function syncFolderCollections() {
   try {
     const folders = await listCollectionFolders()
     const collections = await getJSON('collections_meta', [])
-    const byNameLower = new Map(collections.map(c => [c.name.toLowerCase(), c]))
+    const ignored = new Set(await getJSON(IGNORED_COLLECTIONS_KEY, []).catch(() => []))
+    // Compare by folder name: “Q1: Plans” lives in a folder called “Q1 Plans”.
+    const byNameLower = new Map(collections.map(c => [collectionFolderKey(c.name), c]))
     let changed = false
 
     for (const folder of folders) {
-      if (byNameLower.has(folder.toLowerCase())) continue
+      if (byNameLower.has(folder.toLowerCase()) || ignored.has(folder.toLowerCase())) continue
       const col = { id: `col_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, name: folder, items: [], createdAt: new Date().toISOString() }
       collections.push(col)
       byNameLower.set(folder.toLowerCase(), col)
@@ -3558,9 +3624,12 @@ export async function syncFolderCollections() {
     }
 
     for (const col of collections) {
+      // No folder of its own (an old collection called “Books”, say) — its
+      // membership list is the only record, so leave it alone.
+      if (isReservedCollectionName(col.name)) continue
       const items = new Set(col.items || [])
       for (const [id, actualDir] of actualCollectionById) {
-        const belongs = actualDir && actualDir.toLowerCase() === col.name.toLowerCase()
+        const belongs = actualDir && actualDir.toLowerCase() === collectionFolderKey(col.name)
         if (belongs && !items.has(id)) { items.add(id); changed = true }
         else if (!belongs && items.has(id)) { items.delete(id); changed = true }
       }
@@ -3802,22 +3871,33 @@ export async function saveSketchbooksMeta(sketchbooks) {
   return setJSON('sketchbooks_meta', sketchbooks)
 }
 
+/** Throws when the sketch's file exists but can't be read or parsed: the caller
+ *  saves over that file, so "unreadable" must never look like "empty". */
 export async function loadSketchbookContent(id) {
+  let foundFile = false
+  const read = async (p) => {
+    foundFile = true
+    const text = await readTextFile(p)
+    return text.trim() ? JSON.parse(text) : null
+  }
   try {
     const idx = await loadSketchesIndex()
     if (idx[id]?.file) {
       const p = await _resolveSkPath(idx[id].file)
-      if (await exists(p)) return JSON.parse(await readTextFile(p))
+      if (await exists(p)) return await read(p)
     }
-  } catch { /* fall through to legacy folder */ }
+  } catch (err) { if (foundFile) throw err /* else fall through to legacy folder */ }
   try {
     const sketchesDir = await getSketchesDir()
     const folder = await _findFolderById(sketchesDir, id)
     if (folder) {
       const sketchPath = await join(folder, 'sketch.json')
-      if (await exists(sketchPath)) return JSON.parse(await readTextFile(sketchPath))
+      if (await exists(sketchPath)) return await read(sketchPath)
     }
-  } catch (err) { console.debug('[Gnos] loadSketchbookContent named folder failed', err) }
+  } catch (err) {
+    if (foundFile) throw err
+    console.debug('[Gnos] loadSketchbookContent named folder failed', err)
+  }
   return getJSON(`sketchbook_${id}`, null)
 }
 
@@ -3828,6 +3908,8 @@ export async function saveSketchbookContent(sketchbookOrId, data) {
   if (!sb) {
     try { sb = window.__appStore?.getState?.()?.sketchbooks?.find(s => s.id === id) || null } catch { /* no store */ }
   }
+  if (_deletedIds.has(id)) return true
+  let hasFile = false // see saveNotebookContent
 
   try {
     const sketchesDir = await getSketchesDir()
@@ -3835,6 +3917,7 @@ export async function saveSketchbookContent(sketchbookOrId, data) {
 
     // ── FLAT sketchbook — write straight to its file, update the index ──
     if (idx[id]) {
+      hasFile = true
       const entry = idx[id]
       let fileName = entry.file
       if (sb?.title) {
@@ -3865,6 +3948,7 @@ export async function saveSketchbookContent(sketchbookOrId, data) {
     // ── Legacy folder-format (not yet migrated) ──
     const existingFolder = await _findFolderById(sketchesDir, id)
     if (existingFolder) {
+      hasFile = true
       if (sb) await writeTextFile(await join(existingFolder, 'meta.json'), JSON.stringify(sb, null, 2))
       await writeTextFile(await join(existingFolder, 'sketch.json'), JSON.stringify(data))
       return true
@@ -3880,6 +3964,7 @@ export async function saveSketchbookContent(sketchbookOrId, data) {
     await _patchSkIndex(id, { ...base, id, file: fileName })
     return true
   } catch (err) { console.error('[Gnos] saveSketchbookContent failed', err) }
+  if (hasFile) return false
   return setJSON(`sketchbook_${id}`, data)
 }
 

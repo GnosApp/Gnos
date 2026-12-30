@@ -304,8 +304,9 @@ class PluginHost {
     return () => this._changeListeners.delete(listener)
   }
 
+  /** Same object until something changes: React compares snapshots by identity. */
   getSnapshot() {
-    return {
+    return this._snapshot ??= {
       loaded: [...this._loaded.keys()],
       toolbarButtons: this._toolbarButtons,
       settingsTabs: this._settingsTabs,
@@ -314,6 +315,7 @@ class PluginHost {
   }
 
   _notify() {
+    this._snapshot = null
     this._changeListeners.forEach(l => l())
   }
 

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { loadLibrary, saveLibrary, patchReadingProgress, loadNotebooksMeta, saveNotebooksMeta, loadPreferences, savePreferences, loadSketchbooksMeta, saveSketchbooksMeta, migrateBooksToFlat, migrateNotebooksToFolders, migrateSketchbooksToFolders, migrateSketchbooksToFlat, migrateAudiobooksToFlat, saveArchivePointer, loadArchivePointer, resetBaseDir, cleanupTrash, cleanupLegacyNotebookFiles, migrateNotebooksToFlat, migrateNotebookFoldersToIndex, migrateRootFilesToInternal, migrateTypeMetaCachesToInternal, migrateCachesToLocal, migrateCollectionMembershipToFolders, syncFolderCollections, getJSON, setJSON, loadCalendarEvents, saveCalendarEvents, loadCalendars, saveCalendars } from '@/lib/storage'
+import { loadLibrary, saveLibrary, patchReadingProgress, loadNotebooksMeta, saveNotebooksMeta, loadPreferences, savePreferences, loadSketchbooksMeta, saveSketchbooksMeta, migrateBooksToFlat, migrateNotebooksToFolders, migrateSketchbooksToFolders, migrateSketchbooksToFlat, migrateAudiobooksToFlat, saveArchivePointer, loadArchivePointer, resetBaseDir, cleanupTrash, cleanupLegacyNotebookFiles, migrateNotebooksToFlat, migrateNotebookFoldersToIndex, migrateRootFilesToInternal, migrateTypeMetaCachesToInternal, migrateCachesToLocal, migrateCollectionMembershipToFolders, syncFolderCollections, collectionFolderKey, isReservedCollectionName, getJSON, setJSON, loadCalendarEvents, saveCalendarEvents, loadCalendars, saveCalendars } from '@/lib/storage'
 import { applyTheme, BUILT_IN_THEMES } from '@/lib/themes'
 import { makeId } from '@/lib/utils'
 
@@ -15,6 +15,8 @@ const SEED_NOTEBOOKS = [
   { id: 'seed_nb_1', title: 'Reading Notes', wordCount: 840, createdAt: '2024-11-15T10:00:00Z', updatedAt: '2025-03-01T10:00:00Z' },
   { id: 'seed_nb_2', title: 'Ideas', wordCount: 220, createdAt: '2025-01-10T10:00:00Z', updatedAt: '2025-04-01T10:00:00Z' },
 ]
+const wantSamples = () => { try { return !localStorage.getItem('gnos_no_samples') } catch { return true } }
+let noticeTimer = null
 const SEED_SKETCHBOOKS = [
   { id: 'seed_sb_1', title: 'Diagrams', createdAt: '2025-02-01T10:00:00Z', updatedAt: '2025-02-20T10:00:00Z', coverColor: '#0d5eaf' },
 ]
@@ -88,6 +90,23 @@ export function migrateTitlebarLayout(titlebarLayout, legacyItems) {
 // ─────────────────────────────────────────────────────────────────────────────
 // App-wide state store
 // ─────────────────────────────────────────────────────────────────────────────
+
+// Moving files between collections reads and rewrites the shared indexes, so two
+// moves at once would lose one of the updates. Run them one after another.
+let collectionWork = Promise.resolve()
+function queueCollectionWork(fn) {
+  const run = collectionWork.then(fn)
+  collectionWork = run.catch(err => console.warn('[Gnos] collection update failed', err))
+  return collectionWork
+}
+
+/** Why a collection can't be called `name`, or null if it can. */
+function collectionNameProblem(name, collections, ownId = null) {
+  if (isReservedCollectionName(name)) return `A collection can’t be called “${name}”. Gnos uses that name itself.`
+  const key = collectionFolderKey(name)
+  return collections.some(c => c.id !== ownId && collectionFolderKey(c.name) === key)
+    ? `You already have a collection called “${name}”.` : null
+}
 
 const useAppStore = create((set, get) => ({
 
@@ -368,6 +387,25 @@ const useAppStore = create((set, get) => ({
     return { sketchbooks: sbs }
   }),
 
+  // ── App-wide notice + confirmation ─────────────────────────────────────────
+  // Rendered once in App.jsx, so any view (or the sidebar) can use them.
+  notice: null, // { message, error, actionLabel, onAction }
+  showNotice: (notice, ms = 4000) => {
+    clearTimeout(noticeTimer)
+    set({ notice })
+    noticeTimer = setTimeout(() => set({ notice: null }), ms)
+  },
+  dismissNotice: () => { clearTimeout(noticeTimer); set({ notice: null }) },
+  confirmRequest: null, // { title, body, confirmLabel, resolve }
+  confirm: (request) => new Promise(resolve => {
+    get().confirmRequest?.resolve(false)
+    set({ confirmRequest: { ...request, resolve } })
+  }),
+  answerConfirm: (ok) => {
+    get().confirmRequest?.resolve(ok)
+    set({ confirmRequest: null })
+  },
+
   // ── Flashcard Decks ────────────────────────────────────────────────────────
   flashcardDecks: [],
   activeFlashcardDeck: null,
@@ -377,7 +415,11 @@ const useAppStore = create((set, get) => ({
   updateDeck: (id, patch) => set(s => ({
     flashcardDecks: s.flashcardDecks.map(d => d.id === id ? { ...d, ...patch } : d),
   })),
-  removeDeck: (id) => set(s => ({ flashcardDecks: s.flashcardDecks.filter(d => d.id !== id) })),
+  removeDeck: (id) => set(s => ({
+    flashcardDecks: s.flashcardDecks.filter(d => d.id !== id),
+    tabs: s.tabs.map(t => t.activeFlashcardDeck?.id === id ? { ...t, view: 'library', activeFlashcardDeck: null } : t),
+    ...(s.activeFlashcardDeck?.id === id ? { view: 'library', activeFlashcardDeck: null } : {}),
+  })),
   reorderFlashcardDecks: (fromIdx, toIdx) => set(s => {
     const fds = [...s.flashcardDecks]
     const [moved] = fds.splice(fromIdx, 1)
@@ -424,23 +466,51 @@ const useAppStore = create((set, get) => ({
   // ── Collections ─────────────────────────────────────────────────────────────
   collections: [],
   setCollections: (collections) => set({ collections }),
-  addCollection: (col) => {
-    set(s => ({ collections: [col, ...s.collections] }))
-    import('@/lib/storage').then(m => m.ensureCollectionFolder(col.name)).catch(() => {})
+  addCollection: (newCol) => {
+    // Each collection is its own folder, so two can't share a name.
+    let name = newCol.name, n = 2
+    while (collectionNameProblem(name, get().collections)) name = `${newCol.name} ${n++}`
+    const col = { ...newCol, name }
+    const ids = new Set(col.items || [])
+    set(s => ({ collections: [col, ...s.collections.map(c => ids.size ? { ...c, items: c.items.filter(i => !ids.has(i)) } : c)] }))
+    // Created with items already in it: their files have to follow, or the
+    // next launch finds them somewhere else and empties the collection.
+    if (ids.size) for (const id of ids) get().syncCollectionFolders(col.name, id)
+    else import('@/lib/storage').then(m => m.ensureCollectionFolder(col.name)).catch(() => {})
   },
   updateCollection: (id, patch) => {
     const prev = get().collections.find(c => c.id === id)
+    if (patch?.name && prev?.name && patch.name !== prev.name) {
+      const problem = collectionNameProblem(patch.name, get().collections, id)
+      if (problem) {
+        get().showNotice({ message: problem, error: true }, 5000)
+        patch = { ...patch, name: prev.name }
+      }
+    }
     set(s => ({
       collections: s.collections.map(c => c.id === id ? { ...c, ...patch } : c),
     }))
-    // Renaming a collection renames its folder (and repoints the notes inside).
+    // Renaming a collection renames its folder and repoints everything inside.
+    // Books and audio record their collection by name on the item itself.
     if (patch?.name && prev?.name && patch.name !== prev.name) {
-      import('@/lib/storage')
-        .then(m => m.ensureCollectionFolder(patch.name, prev.name))
-        .catch(err => console.warn('[Gnos] collection rename failed', err))
+      queueCollectionWork(async () => {
+        await (await import('@/lib/storage')).ensureCollectionFolder(patch.name, prev.name)
+        if (!get().library.some(b => b.collection === prev.name)) return
+        set(s => ({ library: s.library.map(b => b.collection === prev.name ? { ...b, collection: patch.name } : b) }))
+        await get().persistLibrary()
+      })
     }
   },
-  removeCollection: (id) => set(s => ({ collections: s.collections.filter(c => c.id !== id) })),
+  /** Drops the collection itself. Use deleteCollection (lib/deleteItems) from
+   *  the UI — it also asks first and moves the files out of the folder. */
+  removeCollection: (id) => set(s => {
+    const gone = s.collections.find(c => c.id === id)
+    return {
+      collections: s.collections.filter(c => c.id !== id)
+        .map(c => c.parentId === id ? { ...c, parentId: gone?.parentId || null } : c),
+      ...(s.activeCollectionId === id ? { activeCollectionId: null } : {}),
+    }
+  }),
   // A collection is a real folder, and an item lives in exactly ONE of them —
   // so adding to a collection removes it from any other and MOVES the file.
   addToCollection: (collectionId, itemId) => {
@@ -461,7 +531,7 @@ const useAppStore = create((set, get) => ({
   async syncCollectionFolders(collectionName, itemId) {
     try {
       const storageMod = await import('@/lib/storage')
-      await storageMod.ensureCollectionFolder(collectionName)
+      await queueCollectionWork(() => storageMod.ensureCollectionFolder(collectionName))
       await get()._moveItemToCollection(itemId, collectionName, storageMod)
       await get().persistCollections?.()
     } catch (err) { console.warn('[Gnos] collection folder sync failed', err) }
@@ -471,7 +541,10 @@ const useAppStore = create((set, get) => ({
    *  entry, nothing else to do. Books/audio have no index (A96) — their
    *  `collection` field lives directly on the library.json item, so a
    *  successful move patches that field into the store + persists it here. */
-  async _moveItemToCollection(itemId, collectionName, storageMod) {
+  _moveItemToCollection(itemId, collectionName, storageMod) {
+    return queueCollectionWork(() => get()._moveItemNow(itemId, collectionName, storageMod))
+  },
+  async _moveItemNow(itemId, collectionName, storageMod) {
     try {
       const s = get()
       const m = storageMod || await import('@/lib/storage')
@@ -695,15 +768,10 @@ const useAppStore = create((set, get) => ({
   // meant to outlive that one navigation.
   pendingGraphTab: null,
 
-  // Same one-shot-handoff shape as pendingGraphTab above: set by every
-  // "New Sketchbook"/"New Flashcard Deck" creation site (LibraryView's two
-  // AddPopup call sites, SideNav's own) right after the item is created, so
-  // its freshly-opened Edit dialog pops up prompting a real name instead of
-  // leaving it "Untitled Sketch"/"Untitled Deck" until a manual rename.
-  // Shape: { type: 'sketchbook' | 'flashcard', item } | null. Consumed once
-  // by LibraryView (the only place that renders the Edit dialogs) and
-  // cleared immediately after — never persisted.
-  pendingRename: null,
+  // A sketch or deck waiting for its name: { type: 'sketchbook' | 'flashcard',
+  // item, tabId } | null. App.jsx shows the dialog; the item only joins the
+  // library once that's confirmed (see lib/createItems). Never persisted.
+  pendingNewItem: null,
 
   // ── Mini audio player ────────────────────────────────────────────────────────
   miniAudioBook: null,
@@ -846,8 +914,8 @@ const useAppStore = create((set, get) => ({
       : [{ id: 'default', name: 'Calendar', color: '#3B82F6', visible: true }]
     set({
       library:    (fastLib?.length) ? fastLib : [],
-      notebooks:  (fastNb?.length)  ? fastNb  : SEED_NOTEBOOKS,
-      sketchbooks:(fastSk?.length)  ? fastSk  : SEED_SKETCHBOOKS,
+      notebooks:  (fastNb?.length)  ? fastNb  : wantSamples() ? SEED_NOTEBOOKS : [],
+      sketchbooks:(fastSk?.length)  ? fastSk  : wantSamples() ? SEED_SKETCHBOOKS : [],
       collections: collections ?? [],
       flashcardDecks: flashcardDecks ?? [],
       calendarEvents: calendarEvents ?? [],
@@ -877,8 +945,8 @@ const useAppStore = create((set, get) => ({
     ])
     set({
       library:    (library?.length)    ? library    : [],
-      notebooks:  (notebooks?.length)  ? notebooks  : SEED_NOTEBOOKS,
-      sketchbooks:(sketchbooks?.length)? sketchbooks : SEED_SKETCHBOOKS,
+      notebooks:  (notebooks?.length)  ? notebooks  : wantSamples() ? SEED_NOTEBOOKS : [],
+      sketchbooks:(sketchbooks?.length)? sketchbooks : wantSamples() ? SEED_SKETCHBOOKS : [],
     })
     const booksFlatP = migrateBooksToFlat(library ?? [])
       .then(r => { if (r?.migrated) console.info(`[Gnos] Flattened ${r.migrated} book(s)`) })
@@ -1031,7 +1099,7 @@ const useAppStore = create((set, get) => ({
     await saveSketchbooksMeta(get().sketchbooks)
   },
   async persistFlashcardDecks() {
-    await setJSON('flashcard_decks', get().flashcardDecks)
+    return setJSON('flashcard_decks', get().flashcardDecks)
   },
   async persistCollections() {
     await setJSON('collections_meta', get().collections)

@@ -821,8 +821,13 @@ function YearGrid({ viewDate, todayKey, allEventsForDate, setViewMode, setViewDa
 function MonthGrid({ viewDate, todayKey, allEventsForDate, setViewMode, setViewDate, setEditingEvent, fullHeight, calendarTimeFormat, toHomeTzTime, persist }) {
   const y=viewDate.getFullYear(), mo=viewDate.getMonth()
   const first=new Date(y,mo,1).getDay(), dim=new Date(y,mo+1,0).getDate()
-  // Always render 35 cells (5 rows × 7)
-  const CELLS = 35
+  // Most months need 5 rows; one that starts late in the week needs 6.
+  const ROWS = Math.max(5, Math.ceil((first + dim) / 7))
+  const CELLS = ROWS * 7
+  // A click opens the day, a double-click adds an event to it. Wait briefly on
+  // the first click, or the second would land in the day view that replaced us.
+  const clickTimer = useRef(null)
+  useEffect(() => () => clearTimeout(clickTimer.current), [])
   // Month-view drag-to-reschedule (5.6) — simpler than the time-grid
   // version: no time-of-day math, just reassigning `date`. Native HTML5
   // drag-and-drop rather than pointer-tracking, since there's no
@@ -852,10 +857,10 @@ function MonthGrid({ viewDate, todayKey, allEventsForDate, setViewMode, setViewD
           <div key={d} style={{fontSize:10,fontWeight:700,color:'var(--textDim)',textAlign:'center',padding:'4px 0 5px',textTransform:'uppercase',letterSpacing:'0.06em'}}>{d}</div>
         ))}
       </div>
-      {/* 5-week grid — gap creates visible grid lines */}
+      {/* Week rows — gap creates visible grid lines */}
       <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:1,
         background:'var(--border)',borderRadius:6,overflow:'hidden',
-        ...(fullHeight?{flex:1,gridTemplateRows:'repeat(5,1fr)',minHeight:0}:{gridTemplateRows:'repeat(5,minmax(72px,auto))'})
+        ...(fullHeight?{flex:1,gridTemplateRows:`repeat(${ROWS},1fr)`,minHeight:0}:{gridTemplateRows:`repeat(${ROWS},minmax(72px,auto))`})
       }}>
         {Array.from({length:CELLS},(_,i)=>{
           const dn=i-first+1
@@ -873,7 +878,12 @@ function MonthGrid({ viewDate, todayKey, allEventsForDate, setViewMode, setViewD
             }
           }
           return (
-            <div key={i} onClick={handleClick}
+            <div key={i}
+              onClick={() => { clearTimeout(clickTimer.current); clickTimer.current = setTimeout(handleClick, 220) }}
+              onDoubleClick={e => {
+                clearTimeout(clickTimer.current)
+                setEditingEvent({ event:{ date:dk2 }, isNew:true, anchor:{ x:e.clientX, y:e.clientY } })
+              }}
               onDragOver={e=>{ if(e.dataTransfer.types.includes('text/gnos-event-id')){ e.preventDefault(); setDragOverKey(dk2) } }}
               onDragLeave={()=>setDragOverKey(k=>k===dk2?null:k)}
               onDrop={e=>{
@@ -898,6 +908,7 @@ function MonthGrid({ viewDate, todayKey, allEventsForDate, setViewMode, setViewD
                   <div key={ev.id}
                     draggable={draggable}
                     onDragStart={e=>{ if(!draggable){e.preventDefault();return} e.dataTransfer.setData('text/gnos-event-id', ev.id); e.dataTransfer.effectAllowed='move' }}
+                    onDoubleClick={e=>e.stopPropagation()}
                     onClick={e=>{e.stopPropagation();draggable&&setEditingEvent({event:ev,isNew:false,anchor:{x:e.clientX,y:e.clientY}})}}
                     style={{fontSize:10,lineHeight:1.3,padding:'1px 5px',borderRadius:3,marginBottom:1,
                       ...eventChip(ev.color||'var(--accent)'),whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',
@@ -1175,7 +1186,7 @@ function TimeGrid({ days, fullHeight: fh, calendarStartHour, calendarEndHour, ca
                 {isDrag&&(
                   <div style={{position:'absolute',top:(dS-startSlot)*PX_PER_SLOT,height:Math.max(PX_PER_SLOT,(dE-dS+1)*PX_PER_SLOT),left:2,right:2,borderRadius:5,
                     background:'var(--accent)',pointerEvents:'none',zIndex:3}}>
-                    <div style={{fontSize:10,color:'#fff',padding:'2px 5px',fontWeight:600,lineHeight:1.3}}>{formatTimeLabel(slotToTime(dS), calendarTimeFormat)} – {formatTimeLabel(slotToTime(Math.min(endSlot,dE+1)), calendarTimeFormat)}</div>
+                    <div style={{fontSize:10,color:'var(--onAccent, #fff)',padding:'2px 5px',fontWeight:600,lineHeight:1.3}}>{formatTimeLabel(slotToTime(dS), calendarTimeFormat)} – {formatTimeLabel(slotToTime(Math.min(endSlot,dE+1)), calendarTimeFormat)}</div>
                   </div>
                 )}
                 {/* Cross-day move ghost (item 7) — the dragged event's own
@@ -1783,8 +1794,22 @@ export function FullCalendar({ notebookEvents = {}, fullHeight = false }) {
     return () => clearInterval(id)
   }, [events])
 
-  const prev = () => { const d=new Date(viewDate); if(viewMode==='year')d.setFullYear(d.getFullYear()-1); else if(viewMode==='month')d.setMonth(d.getMonth()-1); else if(viewMode==='week')d.setDate(d.getDate()-7); else d.setDate(d.getDate()-1); setViewDate(d) }
-  const next = () => { const d=new Date(viewDate); if(viewMode==='year')d.setFullYear(d.getFullYear()+1); else if(viewMode==='month')d.setMonth(d.getMonth()+1); else if(viewMode==='week')d.setDate(d.getDate()+7); else d.setDate(d.getDate()+1); setViewDate(d) }
+  const step = (dir) => {
+    const d = new Date(viewDate)
+    if (viewMode === 'week') d.setDate(d.getDate() + 7 * dir)
+    else if (viewMode === 'day') d.setDate(d.getDate() + dir)
+    else {
+      // Move from the 1st, then put the day back: Jan 31 plus a month would
+      // otherwise roll over into March and skip February.
+      const day = d.getDate()
+      d.setDate(1)
+      d.setMonth(d.getMonth() + (viewMode === 'year' ? 12 : 1) * dir)
+      d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()))
+    }
+    setViewDate(d)
+  }
+  const prev = () => step(-1)
+  const next = () => step(1)
 
   // ── Keyboard shortcuts — scoped to this mounted calendar instance, only
   // when focus isn't in a text field (so typing in the search box or an

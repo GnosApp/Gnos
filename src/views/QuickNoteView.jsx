@@ -81,6 +81,7 @@ function freshNote() {
 export default function QuickNoteView() {
   const [text, setText] = useState('')
   const [saved, setSaved] = useState(true)
+  const [problem, setProblem] = useState('')   // a save or load that failed
   const [quickNoteDir, setQuickNoteDir] = useState('')
   const [fanEnabled, setFanEnabled] = useState(true)
   const [position, setPosition] = useState(null) // { idx, total } flash indicator
@@ -102,6 +103,8 @@ export default function QuickNoteView() {
   const cmViewRef = useRef(null)
   const applyingRef = useRef(false)
 
+  const problemRef = useRef('')
+  problemRef.current = problem
   textRef.current = text
   dirRef.current = quickNoteDir
 
@@ -280,7 +283,8 @@ export default function QuickNoteView() {
         } catch { /* non-fatal */ }
       }
       setSaved(true)
-      return
+      setProblem('')
+      return true
     }
     const payload = { ...note, title: titleFromText(content), content }
     try {
@@ -295,7 +299,13 @@ export default function QuickNoteView() {
         } catch { /* main window not around */ }
       }
       setSaved(true)
-    } catch (e) { console.error('[QuickNote] save failed:', e) }
+      setProblem('')
+      return true
+    } catch (e) {
+      console.error('[QuickNote] save failed:', e)
+      setProblem('Not saved. Your text is still here.')
+      return false
+    }
   }, [])
   const doSaveRef = useRef(doSave)
   doSaveRef.current = doSave
@@ -323,7 +333,18 @@ export default function QuickNoteView() {
     const stack = stackRef.current
     if (idx < 0 || idx >= stack.length || idx === idxRef.current) return
     clearTimeout(saveTimer.current)
-    await doSave()
+    if (!(await doSave())) return
+    // Read the next note before leaving this one. Opening it blank when its
+    // file can't be read would let the first keystroke replace it.
+    const next = stack[idx]
+    if (contentsRef.current[next.id] == null && !next.draft) {
+      try { contentsRef.current[next.id] = (await loadNotebookContent(next.id, { strict: true })) || '' }
+      catch (e) {
+        console.error('[QuickNote] load failed:', e)
+        setProblem('Couldn’t open that note.')
+        return
+      }
+    }
     // Prune the note we're leaving if it ended up empty (drafts and deleted-empties)
     const leaving = stack[idxRef.current]
     if (leaving.draft && !(contentsRef.current[leaving.id] || '').trim() && stack.length > 1) {
@@ -333,12 +354,7 @@ export default function QuickNoteView() {
     }
     idxRef.current = Math.max(0, Math.min(idx, stack.length - 1))
     const target = stack[idxRef.current]
-    let content = contentsRef.current[target.id]
-    if (content == null && !target.draft) {
-      try { content = await loadNotebookContent(target.id) } catch { content = '' }
-      contentsRef.current[target.id] = content || ''
-    }
-    setEditorText(content || '')
+    setEditorText(contentsRef.current[target.id] || '')
     setSaved(true)
     flashPosition(idxRef.current, stack.length)
     syncStackView()
@@ -346,7 +362,7 @@ export default function QuickNoteView() {
 
   const newNote = useCallback(async (initial = '') => {
     clearTimeout(saveTimer.current)
-    await doSave()
+    if (!(await doSave())) return
     // Drop an untouched empty draft instead of stacking blanks
     const stack = stackRef.current
     const cur = stack[idxRef.current]
@@ -438,7 +454,10 @@ export default function QuickNoteView() {
 
   const hideWindow = useCallback(async () => {
     clearTimeout(saveTimer.current)
-    await doSave()
+    // Stay open the first time a save fails, so the message is seen. A second
+    // Esc still closes; the text is kept in the hidden window.
+    const alreadyTold = !!problemRef.current
+    if (!(await doSave()) && !alreadyTold) return
     try {
       const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow')
       await getCurrentWebviewWindow().hide()
@@ -456,18 +475,30 @@ export default function QuickNoteView() {
     } catch { /* clipboard unavailable */ }
   }, [newNote])
 
+  // ⌘N can arrive as a key press, as the menu item, or as both.
+  const lastNewRef = useRef(0)
+  const newFromShortcut = useCallback(() => {
+    if (Date.now() - lastNewRef.current < 400) return
+    lastNewRef.current = Date.now()
+    newNote()
+  }, [newNote])
+  useEffect(() => {
+    const un = import('@tauri-apps/api/event').then(({ listen }) => listen('quicknote:new', newFromShortcut)).catch(() => null)
+    return () => { un.then(fn => fn?.()) }
+  }, [newFromShortcut])
+
   // ── Keyboard ───────────────────────────────────────────────────────────────
   useEffect(() => {
     function onKey(e) {
       const mod = e.metaKey || e.ctrlKey
       if (e.key === 'Escape') { e.preventDefault(); hideWindow() }
-      else if (mod && !e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newNote() }
+      else if (mod && !e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newFromShortcut() }
       else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); copyAll() }
       else if (mod && e.shiftKey && e.key.toLowerCase() === 'v') { e.preventDefault(); pasteNew() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [hideWindow, newNote, copyAll, pasteNew])
+  }, [hideWindow, newFromShortcut, copyAll, pasteNew])
 
   // ── Timer (/timer 5, /timer 1:30 label) — vertical rail on the left ───────
   const timerSpec = parseTimerLine(text)
@@ -522,7 +553,7 @@ export default function QuickNoteView() {
         )}
 
         {/* Save indicator — just the dot, top right */}
-        <span className={`qn-save-dot${saved ? ' qn-saved' : ''}`} title={saved ? 'Saved' : 'Saving…'} />
+        <span className={`qn-save-dot${saved ? ' qn-saved' : ''}`} title={problem && !saved ? 'Not saved' : saved ? 'Saved' : 'Saving…'} />
 
         {/* Note position flash while flipping through the stack */}
         {position && <div className="qn-pos">{position.idx} / {position.total}</div>}
@@ -548,7 +579,9 @@ export default function QuickNoteView() {
         </div>
 
         <div className="qn-footer">
-          <span>{words ? `${words} word${words === 1 ? '' : 's'}` : ''}</span>
+          {problem
+            ? <span role="alert" className="qn-problem">{problem} {!saved && <button onClick={() => doSave()}>Try again</button>}</span>
+            : <span>{words ? `${words} word${words === 1 ? '' : 's'}` : ''}</span>}
         </div>
       </div>
     </div>
@@ -656,6 +689,9 @@ const QN_CSS = `
   .qn-rail-done .qn-rail-time { color: var(--accent, #388bfd); animation: qn-pulse 1.2s ease-in-out infinite; }
   @keyframes qn-pulse { 0%,100% { opacity: 1 } 50% { opacity: .5 } }
   .qn-body .qn-rail + .qn-editor .cm-content { padding-left: 4px; }
+  .qn-footer:has(.qn-problem) { opacity: 1; }
+  .qn-problem { color: var(--text, #eee); }
+  .qn-problem button { border: none; background: none; padding: 0 4px; font: inherit; font-weight: 700; color: var(--accent, #388bfd); cursor: pointer; }
   .qn-footer {
     display: flex; align-items: center; justify-content: space-between;
     padding: 0 14px 9px; font-size: 10.5px; color: var(--textDim, #888);

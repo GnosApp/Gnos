@@ -174,7 +174,7 @@ function BrowseTab() {
       await installPlugin(entry)
     } catch (err) {
       console.error('[PluginManager] install error', err)
-      alert(`Install failed: ${err}`)
+      useAppStore.getState().showNotice({ message: `Couldn’t install the plugin. ${err}`, error: true }, 8000)
     }
     setBusy(null)
   }
@@ -291,7 +291,7 @@ function BrowseTab() {
                       style={{
                         fontSize: 12, padding: '5px 14px', borderRadius: 6,
                         border: 'none', background: 'var(--accent)',
-                        color: '#fff', cursor: isBusy ? 'default' : 'pointer',
+                        color: 'var(--onAccent, #fff)', cursor: isBusy ? 'default' : 'pointer',
                         fontWeight: 600,
                       }}
                     >
@@ -332,6 +332,7 @@ export default function PluginManagerView() {
   })
 
   return (
+    <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', background: 'var(--bg)' }}>
     <div style={{ padding: '32px 40px', maxWidth: 680, margin: '0 auto' }}>
       <h2 style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)', marginBottom: 4 }}>Plugins</h2>
       <p style={{ fontSize: 13, color: 'var(--textDim)', marginBottom: 20 }}>
@@ -346,6 +347,7 @@ export default function PluginManagerView() {
 
       {tab === 'installed' && <InstalledTab />}
       {tab === 'browse'    && <BrowseTab />}
+    </div>
     </div>
   )
 }

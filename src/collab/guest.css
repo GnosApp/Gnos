@@ -154,7 +154,7 @@ body {
 
 .gm-join-submit {
   width: 100%; box-sizing: border-box; padding: 11px 16px; border-radius: 8px; border: none;
-  background: var(--accent); color: #fff; font-size: 14px; font-weight: 600; font-family: inherit;
+  background: var(--accent); color: var(--onAccent, #fff); font-size: 14px; font-weight: 600; font-family: inherit;
   cursor: pointer; transition: filter .12s ease, background .12s ease, color .12s ease;
 }
 .gm-join-submit:hover:not(:disabled) { filter: brightness(1.08); }
@@ -947,7 +947,7 @@ body {
     .cm-task-modal-cancel:hover { background: var(--surfaceAlt); }
     .cm-task-modal-save {
       flex: 1; padding: 10px 16px; border-radius: 8px; border: none; background: var(--accent);
-      color: #fff; cursor: pointer; font-size: 13px; font-weight: 700; font-family: inherit;
+      color: var(--onAccent, #fff); cursor: pointer; font-size: 13px; font-weight: 700; font-family: inherit;
     }
     .cm-task-modal-save:disabled { background: var(--surfaceAlt); color: var(--textDim); cursor: default; opacity: .6; }
     .cm-task-modal-send {
@@ -1019,7 +1019,7 @@ body {
     .gnos-dtp-clear:hover { background: var(--surfaceAlt); color: var(--text); }
     .gnos-dtp-done {
       background: var(--accent); border: none; border-radius: 7px;
-      color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;
+      color: var(--onAccent, #fff); font-size: 12px; font-weight: 600; cursor: pointer;
       padding: 5px 18px; font-family: inherit; transition: opacity .1s;
     }
     .gnos-dtp-done:hover { opacity: .85; }
@@ -1770,7 +1770,7 @@ body {
     .nb-cover-picker-apply {
       background: var(--accent);
       border: none;
-      color: #fff;
+      color: var(--onAccent, #fff);
       border-radius: 6px;
       padding: 6px 18px;
       font-size: 13px;
@@ -1892,7 +1892,7 @@ body {
       flex-shrink: 0;
       background: var(--accent);
       border: none;
-      color: #fff;
+      color: var(--onAccent, #fff);
       border-radius: 5px;
       padding: 4px 9px;
       font-size: 12px;

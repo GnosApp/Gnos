@@ -984,24 +984,31 @@ pub fn run() {
       let handle = app.handle();
 
       let gnos = SubmenuBuilder::new(handle, "Gnos")
-        .item(&tauri::menu::MenuItem::with_id(handle, "about", "About Gnos", true, None::<&str>)?)
+        .item(&PredefinedMenuItem::about(handle, None, None)?)
         .item(&PredefinedMenuItem::separator(handle)?)
         .item(&tauri::menu::MenuItem::with_id(handle, "open_profile", "Profile…", true, None::<&str>)?)
         .item(&tauri::menu::MenuItem::with_id(handle, "profile_settings", "Settings…", true, Some("CmdOrCtrl+,"))?)
+        .item(&PredefinedMenuItem::separator(handle)?)
+        .item(&PredefinedMenuItem::hide(handle, None)?)
+        .item(&PredefinedMenuItem::hide_others(handle, None)?)
+        .item(&PredefinedMenuItem::show_all(handle, None)?)
+        .item(&PredefinedMenuItem::separator(handle)?)
+        .item(&PredefinedMenuItem::quit(handle, None)?)
         .build()?;
 
       // PDF editor save/export — id-routed through the same "menu" event as
       // everything else (see .on_menu_event below); App.jsx only acts on
       // these while the pdf view is active, so they're harmless elsewhere.
       let file_menu = SubmenuBuilder::new(handle, "File")
+        .item(&tauri::menu::MenuItem::with_id(handle, "new_notebook", "New Note", true, Some("CmdOrCtrl+N"))?)
+        .item(&tauri::menu::MenuItem::with_id(handle, "new_sketchbook", "New Sketch…", true, None::<&str>)?)
+        .item(&tauri::menu::MenuItem::with_id(handle, "new_deck", "New Deck…", true, None::<&str>)?)
+        .item(&PredefinedMenuItem::separator(handle)?)
+        .item(&tauri::menu::MenuItem::with_id(handle, "import", "Import Books…", true, None::<&str>)?)
+        .item(&tauri::menu::MenuItem::with_id(handle, "import_audio", "Import Audio…", true, None::<&str>)?)
+        .item(&PredefinedMenuItem::separator(handle)?)
         .item(&tauri::menu::MenuItem::with_id(handle, "pdf_save", "Save", true, Some("CmdOrCtrl+S"))?)
         .item(&tauri::menu::MenuItem::with_id(handle, "pdf_export", "Share / Export PDF…", true, Some("CmdOrCtrl+Shift+S"))?)
-        .build()?;
-
-      let books = SubmenuBuilder::new(handle, "Books")
-        .item(&tauri::menu::MenuItem::with_id(handle, "import", "Import Book", true, None::<&str>)?)
-        .item(&tauri::menu::MenuItem::with_id(handle, "new_notebook", "New Notebook", true, None::<&str>)?)
-        .item(&tauri::menu::MenuItem::with_id(handle, "new_sketchbook", "New Sketchbook", true, None::<&str>)?)
         .build()?;
 
       let edit = SubmenuBuilder::new(handle, "Edit")
@@ -1014,17 +1021,15 @@ pub fn run() {
         .item(&PredefinedMenuItem::select_all(handle, None)?)
         .build()?;
 
-      let actions = SubmenuBuilder::new(handle, "Actions")
-        .item(&tauri::menu::MenuItem::with_id(handle, "undo", "Undo", true, None::<&str>)?)
-        .item(&tauri::menu::MenuItem::with_id(handle, "redo", "Redo", true, None::<&str>)?)
-        .build()?;
-
       let view = SubmenuBuilder::new(handle, "View")
-        .item(&tauri::menu::MenuItem::with_id(handle, "tab_library", "Library", true, Some("CmdOrCtrl+1"))?)
-        .item(&tauri::menu::MenuItem::with_id(handle, "tab_books", "Books", true, Some("CmdOrCtrl+2"))?)
-        .item(&tauri::menu::MenuItem::with_id(handle, "tab_audiobooks", "Audiobooks", true, Some("CmdOrCtrl+3"))?)
-        .item(&tauri::menu::MenuItem::with_id(handle, "tab_notebooks", "Notebooks", true, Some("CmdOrCtrl+4"))?)
-        .item(&tauri::menu::MenuItem::with_id(handle, "tab_collections", "Collections", true, Some("CmdOrCtrl+5"))?)
+        .item(&tauri::menu::MenuItem::with_id(handle, "tab_library", "Library", true, None::<&str>)?)
+        .item(&tauri::menu::MenuItem::with_id(handle, "tab_books", "Books", true, None::<&str>)?)
+        .item(&tauri::menu::MenuItem::with_id(handle, "tab_audiobooks", "Audiobooks", true, None::<&str>)?)
+        .item(&tauri::menu::MenuItem::with_id(handle, "tab_notebooks", "Notebooks", true, None::<&str>)?)
+        .item(&tauri::menu::MenuItem::with_id(handle, "tab_collections", "Collections", true, None::<&str>)?)
+        .item(&PredefinedMenuItem::separator(handle)?)
+        .item(&tauri::menu::MenuItem::with_id(handle, "open_calendar", "Calendar", true, None::<&str>)?)
+        .item(&tauri::menu::MenuItem::with_id(handle, "open_kanban", "Task Board", true, None::<&str>)?)
         .item(&PredefinedMenuItem::separator(handle)?)
         .item(&tauri::menu::MenuItem::with_id(handle, "filter_all", "Show Everything", true, Some("CmdOrCtrl+Alt+0"))?)
         .item(&tauri::menu::MenuItem::with_id(handle, "filter_book", "Show Books", true, Some("CmdOrCtrl+Alt+1"))?)
@@ -1050,7 +1055,7 @@ pub fn run() {
         .build()?;
 
       let menu = MenuBuilder::new(handle)
-        .items(&[&gnos, &file_menu, &edit, &books, &actions, &view, &window_menu])
+        .items(&[&gnos, &file_menu, &edit, &view, &window_menu])
         .build()?;
 
       app.set_menu(menu)?;
@@ -1142,6 +1147,15 @@ pub fn run() {
           let _ = open_new_main_window(app).await;
         });
         return;
+      }
+      // ⌘N in the quick note popup means a new quick note, not a library note.
+      if id == "new_notebook" {
+        if let Some(win) = app.get_webview_window("quicknote") {
+          if win.is_focused().unwrap_or(false) {
+            let _ = win.emit("quicknote:new", ());
+            return;
+          }
+        }
       }
       app.emit("menu", id).unwrap();
     })

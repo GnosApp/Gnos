@@ -79,20 +79,19 @@ const SHORTCUT_GROUPS = [
   { title: 'Tabs', items: [
     { keys: ['⌘', 'T'],        label: 'New tab' },
     { keys: ['⌘', 'W'],        label: 'Close tab' },
+    { keys: ['⌘', '1–9'],      label: 'Go to tab' },
     { keys: ['⌘', '⇧', ']'],   label: 'Next tab' },
     { keys: ['⌘', '⇧', '['],   label: 'Previous tab' },
   ]},
   { title: 'Library', items: [
-    { keys: ['⌘', '1'],        label: 'Library' },
-    { keys: ['⌘', '2'],        label: 'Books' },
-    { keys: ['⌘', '3'],        label: 'Audiobooks' },
-    { keys: ['⌘', '4'],        label: 'Notebooks' },
-    { keys: ['⌘', '5'],        label: 'Collections' },
+    { keys: ['⌘', 'N'],        label: 'New note' },
     { keys: ['⌘', '⌥', '0–5'], label: 'Filter by type' },
     { keys: ['⌘', '⇧', 'M'],   label: 'Manage collections' },
+    { keys: ['⌘', 'R'],        label: 'Reload library' },
   ]},
   { title: 'Editing', items: [
-    { keys: ['⌘', 'F'],        label: 'Find in notebook' },
+    { keys: ['⌘', 'S'],        label: 'Save now' },
+    { keys: ['⌘', 'F'],        label: 'Find in note' },
     { keys: ['⌘', '⌥', ','],   label: 'Page settings' },
     { keys: ['Esc'],           label: 'Close dialog / menu' },
   ]},
@@ -267,6 +266,17 @@ export default function SettingsWindowView() {
     }
     load()
   }, [section])
+
+  // The manager lives in the main window: tell it to go there, then show it.
+  async function openPluginManager() {
+    try {
+      const [{ emit }, { WebviewWindow }] = await Promise.all([import('@tauri-apps/api/event'), import('@tauri-apps/api/webviewWindow')])
+      await emit('gnos:open-plugin-manager')
+      const main = await WebviewWindow.getByLabel('main')
+      await main?.show()
+      await main?.setFocus()
+    } catch (err) { console.warn('[Settings] could not open the plugin manager', err) }
+  }
 
   function setQuickNoteSize(patch) {
     const next = { width: 400, height: 540, ...(s.quickNoteSize || {}), ...patch }
@@ -500,14 +510,14 @@ export default function SettingsWindowView() {
         {section === 'notebook' && (
           <>
           <Group title="Editing">
-            <Row label="Default view mode">
+            <Row label="Default view mode" desc="How notes open. Empty notes always open for editing">
               <Select value={s.defaultViewMode} onChange={v => pref('defaultViewMode', v)} options={[
                 { value: 'live', label: 'Live preview' }, { value: 'source', label: 'Source' }, { value: 'preview', label: 'Preview' },
               ]} />
             </Row>
-            <Row label="Autosave"><Toggle on={s.autosave !== false} onChange={() => pref('autosave', s.autosave === false)} /></Row>
+            <Row label="Autosave" desc="When off, notes save when you press ⌘S, leave the note or switch windows"><Toggle on={s.autosave !== false} onChange={() => pref('autosave', s.autosave === false)} /></Row>
             <Row label="Smart list continuation" desc="Enter inside a list continues it"><Toggle on={s.smartListContinuation !== false} onChange={() => pref('smartListContinuation', s.smartListContinuation === false)} /></Row>
-            <Row label="Syntax autocomplete" desc="Suggestions while typing markdown and /commands" last><Toggle on={s.syntaxAutocomplete !== false} onChange={() => pref('syntaxAutocomplete', s.syntaxAutocomplete === false)} /></Row>
+            <Row label="Syntax autocomplete" desc="Suggest /commands and close ** and [ pairs as you type" last><Toggle on={s.syntaxAutocomplete !== false} onChange={() => pref('syntaxAutocomplete', s.syntaxAutocomplete === false)} /></Row>
           </Group>
 
           <Group title="Markdown Syntax Reference">
@@ -537,7 +547,7 @@ export default function SettingsWindowView() {
 
         {section === 'audio' && (
           <Group title="Playback">
-            <Row label="Remember position"><Toggle on={s.rememberPosition !== false} onChange={() => pref('rememberPosition', s.rememberPosition === false)} /></Row>
+            <Row label="Remember position" desc="Resume each audiobook where you stopped"><Toggle on={s.rememberPosition !== false} onChange={() => pref('rememberPosition', s.rememberPosition === false)} /></Row>
             <Row label="Default speed">
               <Select value={String(s.defaultPlaybackSpeed)} onChange={v => pref('defaultPlaybackSpeed', parseFloat(v))} options={[
                 { value: '0.75', label: '0.75×' }, { value: '1', label: '1×' }, { value: '1.25', label: '1.25×' },
@@ -634,10 +644,10 @@ export default function SettingsWindowView() {
         {section === 'plugins' && (
           <Group title="Installed plugins">
             {plugins.length === 0 && (
-              <Row label="No community plugins" desc="Install plugins from the in-app Plugin Manager" last><span /></Row>
+              <Row label="No community plugins" desc="Add some from the Plugin Manager"><span /></Row>
             )}
-            {plugins.map((p, i) => (
-              <Row key={p.id} label={p.name || p.id} desc={`v${p.version}${p.description ? ` — ${p.description}` : ''}`} last={i === plugins.length - 1}>
+            {plugins.map(p => (
+              <Row key={p.id} label={p.name || p.id} desc={`v${p.version}${p.description ? ` — ${p.description}` : ''}`}>
                 <Toggle
                   on={(s.enabledPluginIds || []).includes(p.id)}
                   onClick={() => {
@@ -649,6 +659,9 @@ export default function SettingsWindowView() {
                 />
               </Row>
             ))}
+            <Row label="Plugin Manager" desc="Browse, install and remove plugins" last>
+              <button className="sw-btn" onClick={openPluginManager}>Open…</button>
+            </Row>
           </Group>
         )}
 

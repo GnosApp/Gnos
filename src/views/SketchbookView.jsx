@@ -21,6 +21,9 @@ import { openPdf } from '@/lib/pdfjs'
 import { loadSketchbookContent, saveSketchbookContent } from '@/lib/storage'
 import QuickAccess, { useTitlebarMeta } from '@/components/QuickAccess'
 import { useIsMobile } from '@/lib/useIsMobile'
+import { setSaveIcon } from '@/lib/saveIcon'
+import SaveFailedBar from '@/components/ui/SaveFailedBar'
+import LoadFailed from '@/components/ui/LoadFailed'
 import { paintSurfaceBackground, hexLuminance } from '@/lib/canvasSurface'
 import { AlignJustify, FilePlus2, Grid2x2, Grip, LoaderCircle, Lock, LockOpen, Share, Square, Type } from 'lucide-react'
 
@@ -231,6 +234,11 @@ function buildExcalidrawStyles(isDark = false) {
   }
 
   /* Zoom / footer */
+  .excalidraw-wrapper .excalidraw .zoom-actions,
+  .excalidraw-wrapper .excalidraw .undo-redo-buttons {
+    background: var(--surface) !important;
+    box-shadow: 0 0 0 1px var(--border) !important;
+  }
   .excalidraw-wrapper .excalidraw .zoom-value,
   .excalidraw-wrapper .excalidraw .App-menu__left,
   .excalidraw-wrapper .excalidraw .App-menu__right,
@@ -528,9 +536,16 @@ async function generateSketchbookThumbnail(api, files) {
 // ─────────────────────────────────────────────────────────────────────────────
 // SketchbookView
 // ─────────────────────────────────────────────────────────────────────────────
+// What the drawing contains, ignoring scroll, zoom and selection. Deleted
+// elements linger in Excalidraw's own list, so they are left out.
+const liveElements = els => (els ?? []).filter(e => !e.isDeleted)
+const sceneSig = els => liveElements(els).map(e => `${e.id}:${e.versionNonce ?? e.version ?? 0}`).join(',')
+const sceneIds = els => liveElements(els).map(e => e.id).join(',')
+
 export default function SketchbookView() {
   const paneTabId           = useContext(PaneContext)
   const paneChrome          = useContext(PaneChromeContext)
+  const saveIconId = paneChrome?.saveIconId
   const isActive            = useIsActiveTab()
   const sketchbook          = useAppStore(useCallback(
     s => {
@@ -570,9 +585,10 @@ export default function SketchbookView() {
   const excalidrawApiRef  = useRef(null)
   const prevGridActiveRef = useRef(false)  // track Excalidraw grid toggle without re-renders
   const saveTimerRef      = useRef(null)
-  const saveVisTimer      = useRef(null)
   const savedFilesRef     = useRef({})   // accumulates all files ever seen — never loses images
   const lastSavedSigRef   = useRef(null) // dirty-flag: skip saves when only viewport changed
+  const loadedIdsRef      = useRef('')   // element ids as read from disk
+  const [saveFailed, setSaveFailed] = useState(false)
   const latestSaveArgsRef = useRef(null) // latest onChange args — flushed synchronously on unmount
   const thumbnailTimerRef = useRef(null) // debounces thumbnail regeneration after saves
   const ocrTimerRef       = useRef(null) // debounces auto-OCR indexing after saves
@@ -654,6 +670,8 @@ export default function SketchbookView() {
       })
   }, [])
   const [loadedForId, setLoadedForId] = useState(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
 
   // Reset state when sketchbook changes so stale data isn't shown
   useEffect(() => {
@@ -669,24 +687,31 @@ export default function SketchbookView() {
     // Do NOT null excalidrawApiRef here — the switch-save effect (below) needs the old
     // API reference to flush a save before the new sketchbook loads. The ref will be
     // overwritten naturally when the new Excalidraw instance calls its onMount callback.
-    lastSavedSigRef.current = null  // reset dirty-flag for fresh load
 
+    setLoadFailed(false)
     loadSketchbookContent(sketchbook.id).then(data => {
       if (cancelled) return
       const nextData = data?.excalidraw ?? { elements: [], appState: {}, files: {} }
       // Seed the accumulated files ref so existing images survive saves
       savedFilesRef.current = { ...(nextData.files ?? {}) }
+      // Fresh load — the first onChange only reports what we just read, so it
+      // becomes the baseline (see scheduleSave) instead of triggering a save.
+      lastSavedSigRef.current = null
+      latestSaveArgsRef.current = null
+      loadedIdsRef.current = sceneIds(nextData.elements)
+      setSaveFailed(false)
       setSketchState({ loaded: true, initialData: nextData })
       setLoadedForId(sketchbook.id)
     }).catch(err => {
       if (cancelled) return
       console.error('[SketchbookView] load error:', err)
-      setSketchState({ loaded: true, initialData: { elements: [], appState: {}, files: {} } })
-      setLoadedForId(sketchbook.id)
+      // No canvas at all: a blank one would save over the real drawing.
+      latestSaveArgsRef.current = null
+      setLoadFailed(true)
     })
 
     return () => { cancelled = true }
-  }, [sketchbook?.id])
+  }, [sketchbook?.id, loadAttempt])
 
   const isLoaded = sketchState.loaded && loadedForId === sketchbook?.id
 
@@ -715,35 +740,31 @@ export default function SketchbookView() {
       files: allFiles,
     }
     const patch = { updatedAt: new Date().toISOString(), elementCount: elements?.length ?? 0, lastGridSize: appState?.gridSize ?? 0, gnos_canvasBg: themeConfig.canvasBg }
-    updateSketchbook(sketchbook.id, patch)
-    // Get the latest sketchbook object (with updated fields) and pass it directly so
-    // saveSketchbookContent can use getSketchDir without a folder scan
-    const latestSb = useAppStore.getState().sketchbooks.find(s => s.id === sketchbook.id) ?? { ...sketchbook, ...patch }
+    // Pass the full, up-to-date object so saveSketchbookContent can use
+    // getSketchDir without a folder scan
+    const latestSb = { ...(useAppStore.getState().sketchbooks.find(s => s.id === sketchbook.id) ?? sketchbook), ...patch }
     const saved = await saveSketchbookContent(latestSb, { excalidraw: saveState })
-    if (!saved) console.error('[SketchbookView] saveSketchbookContent returned false for sketchbook', sketchbook.id)
+    if (!saved) {
+      // Leave the dirty flag alone: the next change, or Try again, saves it all.
+      console.error('[SketchbookView] saveSketchbookContent returned false for sketchbook', sketchbook.id)
+      setSaveIcon(saveIconId, 'failed')
+      setSaveFailed(true)
+      return
+    }
+    setSaveFailed(false)
+    updateSketchbook(sketchbook.id, patch)
     await useAppStore.getState().persistSketchbooks?.()
     // Update dirty-flag so subsequent viewport-only onChange calls are skipped
-    lastSavedSigRef.current = elements?.length
-      ? elements.map(e => `${e.id}:${e.versionNonce ?? e.version ?? 0}`).join(',')
-      : '[]'
-    const el = document.getElementById(paneChrome?.saveIconId || 'nb-save-icon')
-    if (el) {
-      el.classList.remove('anim', 'vis', 'closing'); void el.offsetWidth
-      el.classList.add('anim', 'vis')
-      clearTimeout(saveVisTimer.current)
-      saveVisTimer.current = setTimeout(() => {
-        el.classList.remove('anim')
-        el.classList.add('closing')
-        saveVisTimer.current = setTimeout(() => el.classList.remove('vis', 'closing'), 450)
-      }, 600)
-    }
+    lastSavedSigRef.current = sceneSig(elements)
+    setSaveIcon(saveIconId, 'saved')
 
     // Regenerate cover thumbnail 2s after the last save, non-blocking
     clearTimeout(thumbnailTimerRef.current)
     const sbId = latestSb.id
     thumbnailTimerRef.current = setTimeout(async () => {
       const api = excalidrawApiRef.current
-      if (!api) return
+      // Moved on to another sketch — its canvas must not become this one's cover.
+      if (!api || stableSketchbookRef.current?.id !== sbId) return
       const thumb = await generateSketchbookThumbnail(api, savedFilesRef.current)
       if (!thumb) return
       useAppStore.getState().updateSketchbook?.(sbId, { coverDataUrl: thumb.dataUrl, coverBgColor: thumb.bgColor })
@@ -755,7 +776,7 @@ export default function SketchbookView() {
     if (elements?.length) {
       ocrTimerRef.current = setTimeout(async () => {
         const api = excalidrawApiRef.current
-        if (!api) return
+        if (!api || stableSketchbookRef.current?.id !== sbId) return
         const els = api.getSceneElements()
         if (!els?.length) return
         try {
@@ -777,15 +798,17 @@ export default function SketchbookView() {
         } catch { /* silent — OCR failure should never surface to the user */ }
       }, 45000)
     }
-  }, [sketchbook, updateSketchbook, themeConfig.canvasBg])
+  }, [sketchbook, updateSketchbook, themeConfig.canvasBg, saveIconId])
 
   const scheduleSave = useCallback((elements, appState, files) => {
     // Build a cheap signature of element IDs + version nonces.
     // If only viewport (scroll/zoom) changed, elements are identical — skip the save.
-    const sig = elements?.length
-      ? elements.map(e => `${e.id}:${e.versionNonce ?? e.version ?? 0}`).join(',')
-      : '[]'
+    const sig = sceneSig(elements)
     if (sig === lastSavedSigRef.current) return
+    if (lastSavedSigRef.current === null && sceneIds(elements) === loadedIdsRef.current) {
+      lastSavedSigRef.current = sig
+      return
+    }
 
     clearTimeout(saveTimerRef.current)
     // Deep-copy files immediately — Excalidraw can mutate the reference after onChange
@@ -814,9 +837,7 @@ export default function SketchbookView() {
       clearTimeout(ocrTimerRef.current)
       const args = latestSaveArgsRef.current
       if (!args) return
-      const sig = args.elements?.length
-        ? args.elements.map(e => `${e.id}:${e.versionNonce ?? e.version ?? 0}`).join(',')
-        : '[]'
+      const sig = sceneSig(args.elements)
       if (sig === lastSavedSigRef.current) return // already saved — nothing to do
       const sb = stableSketchbookRef.current
       if (!sb) return
@@ -829,6 +850,8 @@ export default function SketchbookView() {
           appState: args.appState ?? {},
           files: allFiles,
         },
+      }).then(ok => {
+        if (!ok) useAppStore.getState().showNotice({ message: `Couldn’t save your latest changes to “${liveSb.title || 'Untitled'}”.`, error: true }, 10000)
       }).catch(e => console.warn('[SketchbookView] flush-save on unmount failed:', e))
     }
   }, []) // empty deps — refs only
@@ -954,9 +977,7 @@ export default function SketchbookView() {
       const appState = api.getAppState()
       const newFiles = api.getFiles() ?? {}
       if (newFiles) Object.assign(savedFilesRef.current, newFiles)
-      const sig = elements.length
-        ? elements.map(e => `${e.id}:${e.versionNonce ?? e.version ?? 0}`).join(',')
-        : '[]'
+      const sig = sceneSig(elements)
       if (sig !== lastSavedSigRef.current) {
         doSaveRef.current(elements, appState, savedFilesRef.current)
       }
@@ -974,15 +995,16 @@ export default function SketchbookView() {
     prevSketchbookRef.current = sketchbook           // update for next run
     if (!prevSb || prevSb.id === sketchbook?.id) return
     clearTimeout(saveTimerRef.current)
-    const api = excalidrawApiRef.current
-    if (!api) return
-    try {
-      const elements  = api.getSceneElements()
-      const appState  = api.getAppState()
-      const newFiles  = api.getFiles()
-      if (newFiles) Object.assign(savedFilesRef.current, newFiles)
-      const allFiles  = { ...savedFilesRef.current }
-      const saveState = {
+    // Don't ask the Excalidraw API for the drawing here: the old canvas has
+    // already unmounted and reports an empty scene, which used to be written
+    // over the real file. The last onChange holds what was actually drawn.
+    const args = latestSaveArgsRef.current
+    if (!args || sceneSig(args.elements) === lastSavedSigRef.current) return
+    const { elements, appState } = args
+    const patch = { updatedAt: new Date().toISOString(), elementCount: elements?.length ?? 0 }
+    const liveSb = useAppStore.getState().sketchbooks.find(s => s.id === prevSb.id) ?? prevSb
+    saveSketchbookContent({ ...liveSb, ...patch }, {
+      excalidraw: {
         elements: elements ?? [],
         appState: {
           gridSize:               appState?.gridSize ?? null,
@@ -996,14 +1018,16 @@ export default function SketchbookView() {
           currentItemRoughness:   appState?.currentItemRoughness,
           currentItemOpacity:     appState?.currentItemOpacity,
         },
-        files: allFiles,
+        files: { ...savedFilesRef.current, ...(args.files || {}) },
+      },
+    }).then(ok => {
+      if (!ok) {
+        useAppStore.getState().showNotice({ message: `Couldn’t save your latest changes to “${prevSb.title || 'Untitled'}”.`, error: true }, 10000)
+        return
       }
-      const patch = { updatedAt: new Date().toISOString(), elementCount: elements?.length ?? 0 }
       useAppStore.getState().updateSketchbook?.(prevSb.id, patch)
-      saveSketchbookContent({ ...prevSb, ...patch }, { excalidraw: saveState })
-        .then(() => useAppStore.getState().persistSketchbooks?.())
-        .catch(e => console.warn('[SketchbookView] flush-save on switch failed:', e))
-    } catch (e) { console.warn('[SketchbookView] flush-save on switch failed:', e) }
+      return useAppStore.getState().persistSketchbooks?.()
+    }).catch(e => console.warn('[SketchbookView] flush-save on switch failed:', e))
   }, [sketchbook])
 
 
@@ -1220,6 +1244,15 @@ export default function SketchbookView() {
             )}
           </div>
 
+      {saveFailed && (
+        <div style={{ position: 'absolute', top: 72, left: '50%', transform: 'translateX(-50%)', zIndex: 20, width: 'min(440px, calc(100% - 32px))' }}>
+          <SaveFailedBar onRetry={() => {
+            const api = excalidrawApiRef.current
+            if (api) doSave(api.getSceneElements(), api.getAppState(), api.getFiles())
+          }} />
+        </div>
+      )}
+
       {/* ── PDF import progress toast ─────────────────────────────────────────── */}
       {pdfImporting && (
         <div style={{
@@ -1262,10 +1295,16 @@ export default function SketchbookView() {
         `}</style>
 
         {/* Loading / error overlay */}
-        {(!isLoaded || !ExcalidrawCmp) && !loadError && (
+        {(!isLoaded || !ExcalidrawCmp) && !loadError && !loadFailed && (
           <div style={{ position:'absolute', inset:0, zIndex:10, display:'flex', alignItems:'center', justifyContent:'center', background:'var(--bg)', color:'var(--textDim)', fontSize:13, gap:10 }}>
             <LoaderCircle size={16} strokeWidth={2} color="var(--accent)" style={{ animation: 'spin 1s linear infinite' }} />
             Loading canvas…
+          </div>
+        )}
+
+        {loadFailed && !loadError && (
+          <div style={{ position:'absolute', inset:0, zIndex:10, background:'var(--bg)', display:'flex' }}>
+            <LoadFailed noun="sketch" onRetry={() => setLoadAttempt(n => n + 1)} onBack={() => setView('library')} />
           </div>
         )}
 

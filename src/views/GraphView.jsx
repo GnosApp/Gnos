@@ -83,7 +83,7 @@ const DEFAULT_SETTINGS = {
   orbitRadiusMul:      1.0,       // multiplier on each node's orbit radius
   hubOrbitR:           40,        // hub-to-hub orbit radius (px)
   clusterSpacing:      28,        // stray cluster spiral step (px)
-  showLabels:         'linked',   // 'always' | 'linked' | 'hovered'
+  showLabels:         'always',   // 'always' | 'linked' | 'hovered'
   showEdges:           true,
   showCollectionEdges: true,      // dashed bonds between items in same collection
   collectionEdgeOpacity: 1.0,
